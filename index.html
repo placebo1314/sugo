@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Súgó — feliratfelolvasó demó</title>
+<meta name="claude:search" content="Súgó: telefonos feliratfelolvasó demó. A kamera vagy a beépített szimulátor angol játékfeliratot olvas, az oldal magyarul felolvassa, szereplőnként állandó hanggal, tempókezeléssel és közbeszólással. Sötét, egyoszlopos mobil felület naplóval, szereplőlistával és beállításokkal.">
+<meta name="theme-color" content="#101418">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M8 12h3l5-4v16l-5-4H8z' fill='%23f2b84b'/%3E%3Cpath d='M20 11c2 2 2 8 0 10M23 8c4 4 4 12 0 16' stroke='%23f2b84b' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#101418;--panel:#1a2027;--line:#2b343e;--text:#e8edf2;--dim:#93a1b0;--acc:#f2b84b;--acc2:#5cc8a8;--bad:#e2725b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.7rem .6rem;min-height:48px;cursor:pointer}
+button:active{background:#242c35}
+button.primary{background:var(--acc);border-color:var(--acc);color:#1b1400;font-weight:700}
+button[disabled]{opacity:.45}
+select,input[type=number]{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.45rem .5rem;max-width:100%}
+.wrap{max-width:720px;margin:0 auto;padding:.75rem .75rem 4rem}
+h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
+.sub{color:var(--dim);font-size:.85rem;margin:0 0 .6rem}
+.tag{display:inline-block;font-size:.72rem;padding:.05rem .4rem;border-radius:6px;border:1px solid var(--line);color:var(--dim);margin-left:.3rem;white-space:nowrap}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Súgó <span class="tag" id="ver">demó 0.1</span></h1>
+  <p class="sub" id="status">Válassz forrást, aztán Indít. Először a Szimulátort próbáld: ahhoz nem kell kamera.</p>
+</header>
+
+<style>
+.stage{position:relative;background:#000;border:1px solid var(--line);border-radius:12px;overflow:hidden;aspect-ratio:16/9;touch-action:none}
+.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
+.roi{position:absolute;border:2px solid var(--acc);border-radius:4px;box-shadow:0 0 0 2000px rgba(0,0,0,.35);pointer-events:none}
+.roi::after{content:"feliratsáv";position:absolute;left:4px;top:-1.3rem;font-size:.7rem;color:var(--acc)}
+.simscreen{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:center;padding:6% 5%;background:linear-gradient(160deg,#23364a,#3a2a3f 55%,#141018)}
+.simscreen p{margin:0;background:rgba(0,0,0,.72);padding:.35rem .6rem;border-radius:4px;font-size:clamp(.8rem,3.4vw,1.15rem);text-align:center;min-height:1.6em}
+.simscreen .who{color:var(--acc)}
+.stagehint{font-size:.8rem;color:var(--dim);margin:.35rem 0 .6rem}
+</style>
+<div class="stage" id="stage">
+  <video id="video" playsinline muted class="hidden"></video>
+  <div class="simscreen" id="simscreen"><p id="simtext">&nbsp;</p></div>
+  <div class="roi hidden" id="roi"></div>
+</div>
+<p class="stagehint" id="stagehint">Szimulátor: a fenti „képernyőn" jelenik meg az angol felirat, ahogy a játékban.</p>
+
+<style>
+.ctl{display:grid;grid-template-columns:repeat(4,1fr);gap:.45rem;margin:.2rem 0 .5rem}
+.ctl .wide{grid-column:span 2}
+.meters{display:grid;grid-template-columns:repeat(3,1fr);gap:.45rem;margin-bottom:.7rem}
+.meter{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.4rem .55rem}
+.meter b{display:block;font-size:1.15rem;font-variant-numeric:tabular-nums}
+.meter span{font-size:.72rem;color:var(--dim)}
+.meter.hot b{color:var(--acc)}
+</style>
+<div class="ctl">
+  <button class="primary wide" id="btnStart">Indít</button>
+  <button id="btnPause" disabled>Szünet</button>
+  <button id="btnSkip" disabled>Ugord át</button>
+  <button id="btnRepeat" disabled>Ismételd</button>
+  <button id="btnRepeat3" disabled>Utolsó 3</button>
+  <button id="btnSlower" aria-label="Lassabban">− tempó</button>
+  <button id="btnFaster" aria-label="Gyorsabban">+ tempó</button>
+</div>
+<div class="meters">
+  <div class="meter" id="mRate"><b>1,00×</b><span>pillanatnyi tempó</span></div>
+  <div class="meter" id="mLag"><b>0,0 mp</b><span>lemaradás</span></div>
+  <div class="meter" id="mOcr"><b>–</b><span>OCR idő</span></div>
+</div>
+
+<style>
+.tabs{display:flex;gap:.3rem;border-bottom:1px solid var(--line);margin-bottom:.6rem;overflow-x:auto}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;min-height:44px;padding:.4rem .7rem;color:var(--dim);white-space:nowrap}
+.tabs button[aria-selected=true]{color:var(--text);border-bottom-color:var(--acc)}
+.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.4rem}
+.log li{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:8px;padding:.45rem .6rem}
+.log li.speaking{border-left-color:var(--acc)}
+.log li.dropped,.log li.cut,.log li.skipped,.log li.trimmed{opacity:.6}
+.log .who{font-weight:700;font-size:.85rem}
+.log .hu{margin:.1rem 0}
+.log .en{color:var(--dim);font-size:.8rem}
+.empty{color:var(--dim);font-size:.9rem;padding:.6rem 0}
+</style>
+<div class="tabs" role="tablist">
+  <button role="tab" aria-selected="true" data-tab="log">Napló</button>
+  <button role="tab" aria-selected="false" data-tab="chars">Szereplők</button>
+  <button role="tab" aria-selected="false" data-tab="set">Beállítások</button>
+  <button role="tab" aria-selected="false" data-tab="pack">Csomag</button>
+</div>
+
+<section id="tab-log">
+  <ul class="log" id="log"></ul>
+  <p class="empty" id="logEmpty">Még nincs felolvasott sor. Egy sorra koppintva újra elmondja.</p>
+</section>
+
+<style>
+.chars{display:flex;flex-direction:column;gap:.5rem}
+.char{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.5rem .6rem}
+.char header{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.char label{display:grid;grid-template-columns:6.5rem 1fr 3rem;align-items:center;gap:.4rem;font-size:.85rem;color:var(--dim);margin-top:.3rem}
+.char input[type=range]{width:100%}
+.char button{min-height:38px;padding:.3rem .7rem}
+</style>
+<section id="tab-chars" class="hidden">
+  <div class="chars" id="chars"></div>
+  <p class="empty" id="charsEmpty">Itt jelennek meg a felismert szereplők. A hangjuk állandó, és itt állítható.</p>
+</section>
+
+<style>
+.form{display:flex;flex-direction:column;gap:.55rem}
+.form label{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.6rem;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.5rem .6rem}
+.form label small{display:block;color:var(--dim);font-size:.75rem}
+.form input[type=number]{width:5.2rem}
+.form input[type=checkbox]{width:1.3rem;height:1.3rem}
+.note{font-size:.82rem;color:var(--dim);background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:.5rem .6rem}
+.note.warn{border-color:var(--bad);color:var(--text)}
+</style>
+<section id="tab-set" class="hidden">
+  <div class="form">
+    <label><span>Forrás<small>Szimulátor: kamera nélkül. Kamera: a telefon a képernyő előtt. Videófájl: felvett játékrészlet.</small></span>
+      <select id="sSrc"><option value="sim">Szimulátor</option><option value="camera">Kamera</option><option value="file">Videófájl</option></select></label>
+    <label id="rowScene"><span>Szimulált jelenet</span>
+      <select id="sScene"></select></label>
+    <label id="rowFile" class="hidden"><span>Videófájl</span><input type="file" id="sFile" accept="video/*"></label>
+    <label><span>Közbeszólás mód<small>Türelmes: mindent végigmond. Naprakész: mindig az szól, ami a képen van.</small></span>
+      <select id="sMode"><option value="vegyes">Vegyes</option><option value="turelmes">Türelmes</option><option value="naprakesz">Naprakész</option></select></label>
+    <label><span>Név bemondása</span>
+      <select id="sAnn"><option value="first">Első megszólaláskor</option><option value="never">Soha</option><option value="always">Mindig</option></select></label>
+    <label><span>Alaptempó (×)</span><input type="number" id="sBase" min="0.6" max="1.6" step="0.05"></label>
+    <label><span>Tempóplafon (×)<small>Lemaradásnál eddig gyorsíthat.</small></span><input type="number" id="sMax" min="1" max="2.5" step="0.05"></label>
+    <label><span>Ritkítás kezdete (mp)<small>Ekkora lemaradás fölött a tömegszereplők sorai kiesnek.</small></span><input type="number" id="sDrop" min="4" max="30" step="1"></label>
+    <label><span>Szöveg megállapodási ideje (ms)</span><input type="number" id="sSettle" min="150" max="1200" step="50"></label>
+    <label><span>OCR minimális bizonyosság (0–100)</span><input type="number" id="sConf" min="0" max="95" step="5"></label>
+    <label><span>Fehér feliratra szűrés<small>Csak a fehér betűket hagyja meg a képből. Kapcsold ki, ha a játék felirata színes.</small></span><input type="checkbox" id="sWhite"></label>
+    <label><span>Magyar hang</span><select id="sVoice"></select></label>
+    <label><span>Online tartalék fordító<small>Az ismeretlen sorokat a MyMemory nyilvános fordítónak küldi el. Kikapcsolva csak a csomag sorai szólalnak meg.</small></span><input type="checkbox" id="sOnline"></label>
+    <button id="btnTestVoice">Hangpróba</button>
+    <p class="note hidden warn" id="voiceWarn"></p>
+  </div>
+</section>
+
+<section id="tab-pack" class="hidden">
+  <div class="form">
+    <p class="note" id="packInfo"></p>
+    <label><span>Szövegkönyv-csomag betöltése<small>JSON: { game, characters, lines: [{ en, hu, sp }] }</small></span><input type="file" id="pFile" accept=".json,application/json"></label>
+    <button id="btnPackDemo">Vissza a demócsomagra</button>
+    <p class="note" id="collInfo"></p>
+    <button id="btnCollExport">Gyűjtött ismeretlen sorok letöltése</button>
+    <button id="btnCollCopy">Gyűjtött sorok másolása</button>
+    <button id="btnCollClear">Gyűjtés törlése</button>
+    <button id="btnVoicesReset">Szereplőhangok törlése ennél a csomagnál</button>
+  </div>
+</section>
+
+</div>
+<script src="vendor/tess/tesseract.min.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

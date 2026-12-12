@@ -1,0 +1,28 @@
+{
+  "game": "Demó (kitalált mintasorok)",
+  "note": "Ezek saját, kitalált sorok a működés bemutatására. Nem játékszöveg.",
+  "characters": {
+    "Jason": { "kind": "ferfi", "pitch": 0.8 },
+    "Lucia": { "kind": "no", "pitch": 1.3 }
+  },
+  "lines": [
+    { "en": "You're late. Again.", "hu": "Késtél. Megint.", "sp": "Lucia" },
+    { "en": "Traffic was a nightmare. Did you bring the keys?", "hu": "Rémálom volt a forgalom. Elhoztad a kulcsokat?", "sp": "Jason" },
+    { "en": "I brought the keys. I also brought a bad feeling about this.", "hu": "A kulcsokat elhoztam. Meg egy rossz előérzetet is.", "sp": "Lucia" },
+    { "en": "It's a simple job. In and out, ten minutes.", "hu": "Egyszerű meló. Be és ki, tíz perc.", "sp": "Jason" },
+    { "en": "That's what you said last time.", "hu": "Múltkor is ezt mondtad.", "sp": "Lucia" },
+    { "en": "Hey! You can't park here!", "hu": "Hé! Itt nem lehet parkolni!", "sp": "Passerby 1" },
+    { "en": "Is that your car? It's blocking the whole street.", "hu": "Az a maga kocsija? Elállja az egész utcát.", "sp": "Passerby 2" },
+    { "en": "We're leaving, relax.", "hu": "Megyünk már, nyugi.", "sp": "Jason" },
+    { "en": "Get in. Now.", "hu": "Szállj be. Most.", "sp": "Lucia" },
+    { "en": "The sun was going down over the bay when they finally reached the old warehouse.", "hu": "Már lement a nap az öböl fölött, mire végre elérték a régi raktárat." },
+    { "en": "Listen, if this goes wrong, I just want you to know that I always—", "hu": "Figyelj, ha ez balul sül el, csak azt akarom, hogy tudd, én mindig—", "sp": "Jason" },
+    { "en": "Save it. Somebody's coming.", "hu": "Tartogasd későbbre. Jön valaki.", "sp": "Lucia" },
+    { "en": "Who's there? Show yourself!", "hu": "Ki van ott? Mutasd magad!", "sp": "Guard" },
+    { "en": "Nobody. Just the wind.", "hu": "Senki. Csak a szél.", "sp": "Jason" },
+    { "en": "Wind doesn't whisper. Hands where I can see them.", "hu": "A szél nem suttog. Kezeket fel, hogy lássam.", "sp": "Guard" },
+    { "en": "Okay, okay. We're just looking for the exit.", "hu": "Jól van, jól van. Csak a kijáratot keressük.", "sp": "Lucia" },
+    { "en": "The exit is behind you. The alarm is in front of you. Choose wisely.", "hu": "A kijárat mögöttetek van. A riasztó előttetek. Jól válasszatok.", "sp": "Guard" },
+    { "en": "Run!", "hu": "Futás!", "sp": "Jason" }
+  ]
+}

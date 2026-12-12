@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  norm, similarity, sameBox, cleanOcr, looksLikeText, parseSpeaker, crowdParts, Stabilizer, Pack,
+  VoiceAllocator, guessKind, rateFor, splitSentences, decideBargeIn, Player, estDur,
+} from '../js/core.js';
+
+test('norm és similarity', () => {
+  assert.equal(norm('  Héllo,  World! '), 'hello world');
+  assert.ok(similarity('We need to go now.', 'We need to go now') > 0.95);
+  assert.ok(similarity('We need to go now.', 'Wc nccd to go now.') > 0.8);
+  assert.ok(similarity('We need to go now.', 'Where is the money?') < 0.5);
+});
+
+test('cleanOcr és looksLikeText', () => {
+  assert.equal(cleanOcr('| Lucia: We need\nto go , now .'), 'Lucia: We need to go, now.');
+  assert.equal(cleanOcr('Lucia: | brought the keys. | also know.'), 'Lucia: I brought the keys. I also know.');
+  assert.equal(cleanOcr('A 4 Mike: | never liked this plan.'), 'Mike: I never liked this plan.');
+  assert.equal(cleanOcr('~ Mike: I never liked this plan. A <'), 'Mike: I never liked this plan.');
+  assert.equal(cleanOcr("a Passerby 1: Hey! You can't park here! d"), "Passerby 1: Hey! You can't park here!");
+  assert.equal(cleanOcr('I am here. So is he'), 'I am here. So is he');
+  assert.equal(cleanOcr('A man walks in at 5.'), 'A man walks in at 5.');
+  assert.equal(cleanOcr('= The sun was going down. 2 i'), 'The sun was going down.');
+  assert.ok(looksLikeText('Get in the car!'));
+  assert.ok(!looksLikeText('|| 12 %% 3:45'));
+  assert.ok(!looksLikeText(''));
+});
+
+test('parseSpeaker', () => {
+  assert.deepEqual(parseSpeaker('Lucia: We need to go.'), { speaker: 'Lucia', text: 'We need to go.' });
+  assert.deepEqual(parseSpeaker('Passerby 1: Watch it!'), { speaker: 'Passerby 1', text: 'Watch it!' });
+  assert.equal(parseSpeaker('Note: this is a hint').speaker, null);
+  assert.equal(parseSpeaker('Meet me at 12:30 tonight').speaker, null);
+  assert.equal(parseSpeaker('It was like this: nobody came.').speaker, null);
+  assert.equal(parseSpeaker('He said this: nobody came.').speaker, null);
+  assert.equal(parseSpeaker('Old Man 2: Get off my lawn.').speaker, 'Old Man 2');
+  assert.equal(parseSpeaker('No speaker here.').speaker, null);
+  assert.equal(parseSpeaker('And then he said to all of them: run').speaker, null);
+  assert.deepEqual(crowdParts('Passerby 2'), { base: 'passerby', num: 2 });
+  assert.deepEqual(crowdParts('Lucia'), { base: 'lucia', num: null });
+});
+
+test('Stabilizer: írógép-effekt, duplikátum, törlés', () => {
+  const s = new Stabilizer({ settleMs: 350 });
+  const full = 'Jason: We should not be here.';
+  let ev = [];
+  // betűnként nő
+  ev.push(...s.push('Jason: We', 0));
+  ev.push(...s.push('Jason: We should', 300));
+  ev.push(...s.push('Jason: We should not be', 600));
+  ev.push(...s.push(full, 900));
+  assert.equal(ev.length, 0, 'növekedés közben nem ad ki semmit');
+  ev.push(...s.push(full, 1200)); // stabil, írásjelre végződik → 200 ms elég
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].text, full);
+  // áll a képen, OCR-zajjal → nincs ismétlés
+  ev = [...s.push('Jason: We should not be here.', 1500), ...s.push('Jason: We shou1d not be here.', 1800),
+    ...s.push('Jason: We shou1d not be here.', 2300)];
+  assert.equal(ev.length, 0, 'ugyanaz a sor nem megy ki kétszer');
+  // eltűnik
+  ev = [...s.push('', 2400), ...s.push('', 3100)];
+  assert.deepEqual(ev.map(e => e.type), ['clear']);
+  // új sor
+  ev = [...s.push('Lucia: Too late for that.', 3200), ...s.push('Lucia: Too late for that.', 3500)];
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].text, 'Lucia: Too late for that.');
+});
+
+test('Stabilizer: villódzás nem ismétel, későbbi azonos sor viszont újra szól', () => {
+  const s = new Stabilizer({ settleMs: 300 });
+  const say = (txt, t) => [...s.push(txt, t), ...s.push(txt, t + 300)];
+  assert.equal(say('Guard: Stop right there!', 0).length, 1);
+  // 1 mp-re eltűnik (OCR-hiba), aztán ugyanaz látszik
+  assert.deepEqual([...s.push('', 400), ...s.push('', 1100)].map(e => e.type), ['clear']);
+  assert.equal(say('Guard: Stop right there!', 1500).length, 0, 'villódzás után nem ismétli');
+  s.push('', 2000); s.push('', 2700);
+  assert.equal(say('Guard: Stop right there!', 12000).length, 1, '10 mp múlva jogos ismétlés');
+});
+
+test('Stabilizer: zajos olvasat nem akasztja meg', () => {
+  const s = new Stabilizer({ settleMs: 350 });
+  const ev = [...s.push('Jason: Nobody. Just the wind.', 0), ...s.push('Jason: Nobody. Jvst thc wlnd. A', 250),
+    ...s.push('Jason: Nobody. Just the wind.', 500)];
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].text, 'Jason: Nobody. Just the wind.');
+});
+
+test('Stabilizer: hiányos olvasat nem új sor; ismert sor azonnal megy', () => {
+  assert.ok(sameBox("1: Hey! You can't park here!", "Passerby 1: Hey! You can't park here!"));
+  assert.ok(sameBox('Traffic was a Did you bring the keys?', 'Traffic was a nightmare. Did you bring the keys?'));
+  assert.ok(!sameBox('Where is the money?', 'Where is the car parked?'));
+  // írógép-effekt + ismert sor: korán indul, és a teljes szöveg megjelenésekor nem ad ki maradékot
+  const tw = new Stabilizer({ settleMs: 350, known: t => (/Did you bring the k/.test(t) ? 'L2' : null) });
+  let e2 = [...tw.push('Jason: Traffic was a nightmare. Did you', 0), ...tw.push('Jason: Traffic was a nightmare. Did you bring the k', 150),
+    ...tw.push('Jason: Traffic was a nightmare. Did you bring the keys?', 300), ...tw.push('Jason: Traffic was a nightmare. Did you bring the keys?', 800)];
+  assert.equal(e2.length, 1);
+  const s = new Stabilizer({ settleMs: 350, known: t => (/park here/.test(t) ? 'L1' : null) });
+  let ev = s.push("1: Hey! You can't park here!", 0);
+  assert.equal(ev.length, 1, 'a szövegkönyv ismeri → első olvasatra kimegy');
+  ev = [...s.push("Passerby 1: Hey! You can't park here!", 300), ...s.push("Passerby 1: Hey! You can't park here!", 700)];
+  assert.equal(ev.length, 0, 'ugyanaz a doboz teljesebb olvasata nem megy ki újra');
+});
+
+test('Stabilizer: folytatás ugyanabban a dobozban csak a maradékot adja', () => {
+  const s = new Stabilizer({ settleMs: 300 });
+  let ev = [...s.push('I told you once.', 0), ...s.push('I told you once.', 300)];
+  assert.equal(ev.length, 1);
+  ev = [...s.push('I told you once. I will not say it again.', 600),
+    ...s.push('I told you once. I will not say it again.', 900)];
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].text, 'I will not say it again.');
+  assert.equal(ev[0].cont, true);
+});
+
+test('Pack: pontos és elmosódott találat', () => {
+  const p = new Pack({ lines: [
+    { en: 'We need to get out of here before the cops show up.', hu: 'El kell tűnnünk, mielőtt ideérnek a zsaruk.', sp: 'Jason' },
+    { en: 'Where is the money?', hu: 'Hol a pénz?' },
+  ] });
+  assert.equal(p.find('Where is the money?').hu, 'Hol a pénz?');
+  const f = p.find('We nced to get out of here before the cops show up');
+  assert.ok(f && f.score > 0.9 && f.sp === 'Jason');
+  assert.equal(p.find('Completely different sentence about boats.'), null);
+});
+
+test('VoiceAllocator: állandó, megkülönböztethető hangok', () => {
+  const v = new VoiceAllocator({}, { Jason: { kind: 'ferfi', pitch: 0.8 } });
+  const lucia = v.get('Lucia');
+  const jason = v.get('Jason');
+  assert.equal(lucia.kind, 'no');
+  assert.equal(jason.pitch, 0.8);
+  assert.equal(v.get('LUCIA').pitch, lucia.pitch, 'ugyanaz a szereplő, ugyanaz a hang');
+  const p1 = v.get('Passerby 1'), p2 = v.get('Passerby 2');
+  assert.notEqual(p1.pitch, p2.pitch);
+  assert.ok(Math.abs(p1.pitch - p2.pitch) < 0.2, 'tömegszereplők közel egymáshoz');
+  const mike = v.get('Mike');
+  assert.ok(Math.abs(mike.pitch - jason.pitch) > 0.09, 'két férfi nem kap azonos hangot');
+  // aki a főszereplő ELŐTT szólal meg, az sem kaphatja meg a főszereplőnek fenntartott hangot
+  const v3 = new VoiceAllocator({}, { Jason: { kind: 'ferfi', pitch: 0.8 } });
+  assert.ok(Math.abs(v3.get('Guard').pitch - 0.8) > 0.09);
+  assert.equal(v.get(null).key, '_narrator');
+  assert.equal(guessKind('Bob'), 'ferfi');
+  // mentés visszatöltése
+  const v2 = new VoiceAllocator(JSON.parse(JSON.stringify(v.map)));
+  assert.equal(v2.get('Lucia').pitch, lucia.pitch);
+});
+
+test('rateFor: sima gyorsítás plafonnal', () => {
+  const cfg = { base: 1, max: 1.6, startAt: 2, fullAt: 7 };
+  assert.equal(rateFor(0, cfg), 1);
+  assert.equal(rateFor(2, cfg), 1);
+  assert.equal(rateFor(7, cfg), 1.6);
+  assert.equal(rateFor(30, cfg), 1.6);
+  assert.equal(rateFor(30, cfg, 1.0), 1.15, 'egy lépésben legfeljebb 0,15');
+  assert.equal(rateFor(0, cfg, 1.6), 1.45);
+  assert.deepEqual(splitSentences('Egy. Kettő! Három?'), ['Egy.', 'Kettő!', 'Három?']);
+});
+
+test('decideBargeIn: a döntési tábla', () => {
+  const sp = { key: 'jason', en: 'I was going to say something long.' };
+  const other = { key: 'lucia', cont: false };
+  assert.equal(decideBargeIn({ speaking: null, incoming: other, backlog: 0 }), 'queue');
+  assert.equal(decideBargeIn({ speaking: sp, incoming: other, backlog: 1 }), 'queue');
+  assert.equal(decideBargeIn({ speaking: sp, incoming: other, backlog: 3 }), 'trim');
+  assert.equal(decideBargeIn({ speaking: sp, incoming: other, backlog: 6 }), 'cut');
+  assert.equal(decideBargeIn({ speaking: sp, incoming: { key: 'jason', cont: true }, backlog: 9 }), 'queue');
+  assert.equal(decideBargeIn({ speaking: sp, incoming: { key: 'jason' }, backlog: 1, curVisible: false }), 'trim');
+  assert.equal(decideBargeIn({ speaking: { key: 'jason', en: 'But I thought—' }, incoming: other, backlog: 0 }), 'cut');
+  assert.equal(decideBargeIn({ mode: 'turelmes', speaking: sp, incoming: other, backlog: 9 }), 'queue');
+  assert.equal(decideBargeIn({ mode: 'naprakesz', speaking: sp, incoming: other, backlog: 0 }), 'cut');
+});
+
+// ---- lejátszó, hamis hangmotorral és virtuális órával ----
+function fakeWorld() {
+  let now = 0;
+  const timers = [];
+  const spoken = [];
+  let active = null;
+  const wait = ms => new Promise(res => timers.push({ at: now + ms, res }));
+  const engine = {
+    speak(text, o) {
+      return new Promise(res => {
+        const rec = { text, pitch: o.pitch, rate: o.rate, start: now, cancelled: false };
+        spoken.push(rec);
+        const t = { at: now + estDur(text, o.rate) * 1000, res: () => { active = null; res(); } };
+        active = { rec, t, res };
+        timers.push(t);
+      });
+    },
+    cancel() {
+      if (!active) return;
+      active.rec.cancelled = true;
+      const i = timers.indexOf(active.t);
+      if (i >= 0) timers.splice(i, 1);
+      const r = active.res; active = null; r();
+    },
+  };
+  async function advance(ms) {
+    const end = now + ms;
+    for (;;) {
+      await new Promise(r => setImmediate(r));
+      timers.sort((a, b) => a.at - b.at);
+      if (!timers.length || timers[0].at > end) break;
+      const t = timers.shift();
+      now = t.at;
+      t.res();
+    }
+    now = end;
+    await new Promise(r => setImmediate(r));
+  }
+  return { engine, wait, advance, spoken, now: () => now };
+}
+
+const U = (key, hu, extra = {}) => ({ key, name: key, pitch: key === 'a' ? 0.8 : 1.3, rate: 1, en: hu, hu, ...extra });
+
+test('Player: sorrend, hangmagasság, név bemondása egyszer', async () => {
+  const w = fakeWorld();
+  const p = new Player(w.engine, { announce: 'first' }, { wait: w.wait });
+  p.add(U('a', 'Első mondat.'));
+  p.add(U('b', 'Második mondat.'));
+  p.add(U('a', 'Harmadik.', { cont: true }));
+  await w.advance(20000);
+  assert.deepEqual(w.spoken.map(s => s.text), ['a.', 'Első mondat.', 'b.', 'Második mondat.', 'Harmadik.']);
+  assert.equal(w.spoken[1].pitch, 0.8);
+  assert.equal(w.spoken[3].pitch, 1.3);
+  assert.ok(p.history.every(h => h.state === 'spoken'));
+});
+
+test('Player: lemaradásnál gyorsít, de nem a plafon fölé', async () => {
+  const w = fakeWorld();
+  const p = new Player(w.engine, { announce: 'never', dropAt: 999 }, { wait: w.wait });
+  const long = 'Ez egy elég hosszú mondat, amit a szereplő nagyon lassan mondana el.';
+  for (let i = 0; i < 8; i++) p.add(U('a', long, { cont: true }));
+  await w.advance(120000);
+  const rates = w.spoken.map(s => s.rate);
+  assert.ok(Math.max(...rates) <= 1.6);
+  assert.ok(Math.max(...rates) >= 1.45, 'elérte a plafon közelét: ' + rates);
+  assert.ok(rates.at(-1) < Math.max(...rates), 'a végén visszalassul');
+  for (let i = 1; i < rates.length; i++) assert.ok(Math.abs(rates[i] - rates[i - 1]) <= 0.151);
+});
+
+test('Player: ritkítás a tömegszereplőket dobja, a nevesítettet megtartja', async () => {
+  const w = fakeWorld();
+  const p = new Player(w.engine, { announce: 'never', dropAt: 10 }, { wait: w.wait });
+  const long = 'Ez egy elég hosszú mondat, amit a szereplő nagyon lassan mondana el.';
+  p.add(U('a', long));
+  p.add(U('x1', long, { crowd: true }));
+  p.add(U('x2', long, { crowd: true }));
+  p.add(U('b', long));
+  p.add(U('a', long));
+  await w.advance(120000);
+  const dropped = p.history.filter(h => h.state === 'dropped').map(h => h.key);
+  assert.ok(dropped.length >= 1 && dropped.every(k => k.startsWith('x')), 'eldobva: ' + dropped);
+  assert.ok(p.history.filter(h => h.key === 'b')[0].state !== 'dropped');
+});
+
+test('Player: valódi félbeszakítás azonnal vág', async () => {
+  const w = fakeWorld();
+  const p = new Player(w.engine, { announce: 'never' }, { wait: w.wait });
+  p.add(U('a', 'De én azt hittem, hogy te már régen—', { en: 'But I thought you already—' }));
+  await w.advance(500);
+  p.add(U('b', 'Rosszul hitted.'));
+  await w.advance(10000);
+  assert.equal(w.spoken[0].cancelled, true);
+  assert.equal(w.spoken[1].text, 'Rosszul hitted.');
+  assert.equal(p.history[0].state, 'cut');
+});
+
+test('Player: szünet, ugrás, ismétlés', async () => {
+  const w = fakeWorld();
+  const p = new Player(w.engine, { announce: 'never' }, { wait: w.wait });
+  p.add(U('a', 'Első mondat, ami elég hosszú ahhoz, hogy közben történjen valami.'));
+  p.add(U('b', 'Második mondat.'));
+  await w.advance(300);
+  p.skip();
+  await w.advance(8000);
+  assert.equal(p.history[0].state, 'skipped');
+  assert.equal(p.history[1].state, 'spoken');
+  const n = w.spoken.length;
+  p.repeat(1);
+  await w.advance(8000);
+  assert.equal(w.spoken.length, n + 1);
+  assert.equal(w.spoken.at(-1).text, 'Második mondat.');
+  p.pause();
+  p.add(U('a', 'Szünet alatt érkezett.'));
+  await w.advance(3000);
+  assert.equal(w.spoken.length, n + 1, 'szünet alatt nem beszél');
+  p.resume();
+  await w.advance(8000);
+  assert.equal(w.spoken.at(-1).text, 'Szünet alatt érkezett.');
+  // szünet mondat közben: folytatáskor a félbevágott mondat újra elhangzik
+  p.add(U('b', 'Ezt a mondatot félbevágja a szünet gomb.'));
+  await w.advance(400);
+  p.pause();
+  await w.advance(3000);
+  const m = w.spoken.length;
+  assert.equal(w.spoken.at(-1).cancelled, true);
+  p.resume();
+  await w.advance(8000);
+  assert.equal(w.spoken.length, m + 1);
+  assert.equal(w.spoken.at(-1).text, 'Ezt a mondatot félbevágja a szünet gomb.');
+  assert.equal(w.spoken.at(-1).cancelled, false);
+});
