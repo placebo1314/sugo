@@ -187,9 +187,13 @@ function feed(text, t) {
 let worker = null;
 async function getWorker() {
   if (worker) return worker;
+  const base = new URL('../vendor/tess/', import.meta.url).href;
+  // az OCR-motort csak akkor töltjük be, amikor először kell (a szimulátorhoz nem kell)
+  if (!window.Tesseract && !inArtifact) {
+    await new Promise(res => { const sc = document.createElement('script'); sc.src = base + 'tesseract.min.js'; sc.onload = sc.onerror = res; document.head.append(sc); });
+  }
   if (!window.Tesseract) throw new Error(inArtifact ? 'A Claude appon belüli nézetben nincs OCR-motor; itt csak a Szimulátor működik.' : 'Az OCR-motor nem töltődött be. Frissítsd az oldalt, vagy használd a Szimulátort.');
   setStatus('OCR-motor betöltése… (első alkalommal ~15 MB)');
-  const base = new URL('../vendor/tess/', import.meta.url).href;
   worker = await Tesseract.createWorker('eng', 1, {
     workerPath: base + 'worker.min.js', corePath: base, langPath: base, gzip: true, workerBlobURL: false, cacheMethod: 'none',
   });
@@ -368,7 +372,7 @@ async function start() {
   makePlayer();
   running = true;
   renderButtons();
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* nem kritikus */ }
+  if (!inArtifact) { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* nem kritikus */ } }
   // az első hangnak koppintásból kell indulnia, különben a böngésző némán hagyja
   if (engine instanceof WebSpeech) { speechSynthesis.cancel(); engine.speak('Súgó indul.', { rate: cfg.base }); }
   try {
