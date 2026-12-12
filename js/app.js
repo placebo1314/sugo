@@ -12,7 +12,7 @@ const store = {
 };
 
 const cfg = Object.assign({
-  src: 'sim', scene: 0, mode: 'vegyes', announce: 'first', base: 1.0, max: 1.6, dropAt: 10,
+  src: 'sim', scene: 0, mode: 'vegyes', announce: 'first', base: 1.0, max: 1.6, dropAt: 10, nudge: 0.15,
   settleMs: 350, minConf: 60, online: false, voiceURI: '', whiteOnly: true, claudeTr: true,
   roi: { x: 0.08, y: 0.68, w: 0.84, h: 0.27 },
 }, store.get('sugo.cfg', {}));
@@ -39,9 +39,32 @@ class WebSpeech {
       // ha a böngésző nem szól vissza (Androidon előfordul), ne akadjon meg a sor
       const guard = setTimeout(fin, estDur(text, rate) * 2500 + 4000);
       u.onend = fin; u.onerror = fin;
+      u.onboundary = e => { if (e.name === 'word' || !e.name) { this._pos = e.charIndex; this._gotBoundary = true; } };
       this._u = u; // különben a szemétgyűjtő elviheti, és nem jön onend
+      this._cur = { text, pitch, rate, fin, guardClear: () => clearTimeout(guard) };
+      this._pos = 0;
       speechSynthesis.speak(u);
     });
+  }
+  // Tempóváltás mondat közben: a böngésző hangja futás közben nem állítható, ezért – ha a motor jelzi a
+  // szóhatárokat – a hátralévő részt az utolsó szóhatártól újraindítjuk az új tempóval. Ha nem jelzi,
+  // a váltás a következő (rövid) darabnál lép életbe.
+  setRate(rate) {
+    const c = this._cur;
+    if (!c || !this._gotBoundary || !speechSynthesis.speaking) return;
+    const rest = c.text.slice(this._pos).trim();
+    if (rest.length < 18 || Math.abs(rate - c.rate) < 0.05) return;
+    const u = new SpeechSynthesisUtterance(rest);
+    u.lang = 'hu-HU'; if (this.voice) u.voice = this.voice;
+    u.pitch = Math.max(0.1, Math.min(2, c.pitch)); u.rate = Math.max(0.5, Math.min(3, rate));
+    const old = this._u; old.onend = old.onerror = null; c.guardClear();
+    const guard = setTimeout(c.fin, estDur(rest, rate) * 2500 + 4000);
+    c.guardClear = () => clearTimeout(guard);
+    u.onend = u.onerror = () => { clearTimeout(guard); c.fin(); };
+    const off = this._pos;
+    u.onboundary = e => { this._pos = off + e.charIndex; };
+    c.rate = rate; this._u = u;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
   cancel() { speechSynthesis.cancel(); }
 }
@@ -55,6 +78,15 @@ class MockSpeech {
       this.spoken.push(rec);
       this._cur = { rec, res, timer: setTimeout(() => { this._cur = null; res(); }, estDur(text, rate) * 1000 / this.speed) };
     });
+  }
+  setRate(rate) {
+    const c = this._cur; if (!c) return;
+    const elapsed = (performance.now() - c.rec.t) * this.speed / 1000;
+    const total = estDur(c.rec.text, c.rec.rate);
+    const left = Math.max(0, total - elapsed) * c.rec.rate / rate;
+    clearTimeout(c.timer);
+    (c.rec.rateChanges ||= []).push(rate);
+    c.timer = setTimeout(() => { this._cur = null; c.res(); }, left * 1000 / this.speed);
   }
   cancel() { const c = this._cur; if (!c) return; clearTimeout(c.timer); c.rec.cancelled = true; this._cur = null; c.res(); }
 }
@@ -70,6 +102,7 @@ class ClaudeSpeech {
       new Promise(r => setTimeout(r, estDur(text, rate) * 2500 + 6000)),
     ]);
   }
+  setRate(rate) { try { this.t.setRate(Math.max(0.7, Math.min(1.5, rate))); } catch { /* a következő darabnál érvényesül */ } }
   cancel() { try { this.t.stop(); } catch { /* nem szólt semmi */ } }
 }
 const inArtifact = !!window.claude?.use;
@@ -92,7 +125,7 @@ let wakeLock = null;
 const voiceKey = () => 'sugo.voices.' + norm(pack.game);
 
 function makePlayer() {
-  player = new Player(engine, { base: cfg.base, max: cfg.max, dropAt: cfg.dropAt, mode: cfg.mode, announce: cfg.announce }, {
+  player = new Player(engine, { base: cfg.base, max: cfg.max, dropAt: cfg.dropAt, nudge: cfg.nudge, mode: cfg.mode, announce: cfg.announce }, {
     onChange: () => { renderLog(); renderButtons(); },
     onRate: (r, lag) => {
       $('mRate').firstElementChild.textContent = r.toFixed(2).replace('.', ',') + '×';
@@ -557,7 +590,7 @@ function bind() {
   };
 
   SCENES.forEach((s, i) => $('sScene').append(new Option(s.name, i)));
-  const fields = { sSrc: 'src', sScene: 'scene', sMode: 'mode', sAnn: 'announce', sBase: 'base', sMax: 'max', sDrop: 'dropAt', sSettle: 'settleMs', sConf: 'minConf' };
+  const fields = { sSrc: 'src', sScene: 'scene', sMode: 'mode', sAnn: 'announce', sBase: 'base', sMax: 'max', sNudge: 'nudge', sDrop: 'dropAt', sSettle: 'settleMs', sConf: 'minConf' };
   for (const [id, key] of Object.entries(fields)) {
     const el = $(id); el.value = cfg[key];
     el.onchange = () => {
@@ -566,7 +599,7 @@ function bind() {
       saveCfg();
       if (id === 'sSrc') { if (running) stop(); applySrc(); }
       if (id === 'sScene' && running) stop();
-      if (player) Object.assign(player.cfg, { base: cfg.base, max: Math.max(cfg.max, cfg.base), dropAt: cfg.dropAt, mode: cfg.mode, announce: cfg.announce });
+      if (player) Object.assign(player.cfg, { base: cfg.base, max: Math.max(cfg.max, cfg.base), dropAt: cfg.dropAt, nudge: cfg.nudge, mode: cfg.mode, announce: cfg.announce });
       stab.settleMs = cfg.settleMs;
     };
   }

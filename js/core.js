@@ -318,18 +318,30 @@ export function estDur(text, rate = 1) {
   return (text || '').length / CHARS_PER_SEC / rate + 0.2;
 }
 
-export function splitSentences(text) {
-  const parts = (text || '').split(/(?<=[.!?…])\s+(?=\S)/).map(s => s.trim()).filter(Boolean);
-  return parts.length ? parts : [text];
+// Mondatokra, a hosszú mondatokat tagmondatokra bontjuk: a tempó csak darabhatáron válthat,
+// ezért a rövidebb darab gyorsabb reagálást jelent.
+export function splitSentences(text, maxLen = 60) {
+  const out = [];
+  for (const sent of (text || '').split(/(?<=[.!?…])\s+(?=\S)/).map(s => s.trim()).filter(Boolean)) {
+    if (sent.length <= maxLen) { out.push(sent); continue; }
+    let cur = '';
+    for (const part of sent.split(/(?<=[,;:–—])\s+/)) {
+      if (cur && (cur + ' ' + part).length > maxLen) { out.push(cur); cur = part; } else cur = cur ? cur + ' ' + part : part;
+    }
+    if (cur) out.push(cur);
+  }
+  return out.length ? out : [text];
 }
 
 // lemaradás (mp) → tempószorzó
+// Ha már vár új sor (backlog > 0), azonnal gyorsít egy kicsit (nudge); nagyobb lemaradásnál tovább, a plafonig.
 export function rateFor(backlog, cfg, prev) {
-  const { base = 1, max = 1.6, startAt = 2, fullAt = 7 } = cfg;
+  const { base = 1, max = 1.6, startAt = 2, fullAt = 7, nudge = 0.15 } = cfg;
   let target = base;
-  if (max > base && backlog > startAt) {
-    const k = Math.min(1, (backlog - startAt) / Math.max(0.1, fullAt - startAt));
-    target = base + (max - base) * k;
+  if (max > base && backlog > 0) {
+    const low = Math.min(max, base + nudge);
+    const k = Math.max(0, Math.min(1, (backlog - startAt) / Math.max(0.1, fullAt - startAt)));
+    target = low + (max - low) * k;
   }
   if (prev != null) {
     const step = 0.15;
@@ -359,7 +371,7 @@ export class Player {
   constructor(engine, cfg = {}, hooks = {}) {
     this.engine = engine;
     this.cfg = Object.assign({
-      base: 1.0, max: 1.6, startAt: 2, fullAt: 7, dropAt: 10,
+      base: 1.0, max: 1.6, startAt: 2, fullAt: 7, dropAt: 10, nudge: 0.15,
       mode: 'vegyes', announce: 'first', gapMs: 250,
     }, cfg);
     this.hooks = hooks;
@@ -408,6 +420,17 @@ export class Player {
       this.queue.push(u);
     }
     this._thin();
+    // Új szöveg jött, és még beszélünk: azonnal gyorsítunk egy kicsit, nem várjuk meg a mondat végét.
+    if (this.cur && this.cur.state === 'speaking' && this._speaking) {
+      const lag = this.pressure();
+      // itt csak a "kicsit" lépjük meg; a további, fokozatos gyorsítás darabhatáronként történik
+      const r = Math.min(rateFor(lag, this.cfg, this.rate), +Math.min(this.cfg.max, this.cfg.base + this.cfg.nudge).toFixed(2));
+      if (r > this.rate) {
+        this.rate = r;
+        this.engine.setRate?.(+(r * (this.cur.rate || 1)).toFixed(2));
+        this.hooks.onRate?.(r, lag);
+      }
+    }
     this.hooks.onChange?.(act, u);
     this._run();
     return act;

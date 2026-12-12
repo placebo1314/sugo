@@ -147,13 +147,17 @@ test('VoiceAllocator: állandó, megkülönböztethető hangok', () => {
 
 test('rateFor: sima gyorsítás plafonnal', () => {
   const cfg = { base: 1, max: 1.6, startAt: 2, fullAt: 7 };
-  assert.equal(rateFor(0, cfg), 1);
-  assert.equal(rateFor(2, cfg), 1);
+  assert.equal(rateFor(0, cfg), 1, 'ha semmi nem vár, nem siet');
+  assert.equal(rateFor(0.5, cfg), 1.15, 'ha már vár új sor, azonnal gyorsít egy kicsit');
+  assert.equal(rateFor(2, cfg), 1.15);
+  assert.equal(rateFor(2, { ...cfg, nudge: 0 }), 1, 'a kis gyorsítás kikapcsolható');
   assert.equal(rateFor(7, cfg), 1.6);
   assert.equal(rateFor(30, cfg), 1.6);
   assert.equal(rateFor(30, cfg, 1.0), 1.15, 'egy lépésben legfeljebb 0,15');
   assert.equal(rateFor(0, cfg, 1.6), 1.45);
   assert.deepEqual(splitSentences('Egy. Kettő! Három?'), ['Egy.', 'Kettő!', 'Három?']);
+  assert.deepEqual(splitSentences('Figyelj, ha ez balul sül el, csak azt akarom, hogy tudd, én mindig veled leszek, bármi történjék.'),
+    ['Figyelj, ha ez balul sül el, csak azt akarom, hogy tudd,', 'én mindig veled leszek, bármi történjék.']);
 });
 
 test('decideBargeIn: a döntési tábla', () => {
@@ -187,6 +191,7 @@ function fakeWorld() {
         timers.push(t);
       });
     },
+    setRate(r) { if (active) (active.rec.rateChanges ||= []).push({ r, at: now }); },
     cancel() {
       if (!active) return;
       active.rec.cancelled = true;
@@ -232,11 +237,27 @@ test('Player: lemaradásnál gyorsít, de nem a plafon fölé', async () => {
   const long = 'Ez egy elég hosszú mondat, amit a szereplő nagyon lassan mondana el.';
   for (let i = 0; i < 8; i++) p.add(U('a', long, { cont: true }));
   await w.advance(120000);
-  const rates = w.spoken.map(s => s.rate);
+  // a darab tényleges tempója: ha közben átállítottuk, az utolsó érték számít
+  const rates = w.spoken.map(s => (s.rateChanges ? s.rateChanges.at(-1).r : s.rate));
   assert.ok(Math.max(...rates) <= 1.6);
   assert.ok(Math.max(...rates) >= 1.45, 'elérte a plafon közelét: ' + rates);
   assert.ok(rates.at(-1) < Math.max(...rates), 'a végén visszalassul');
   for (let i = 1; i < rates.length; i++) assert.ok(Math.abs(rates[i] - rates[i - 1]) <= 0.151);
+});
+
+test('Player: új sor érkezik beszéd közben → azonnal gyorsít egy kicsit', async () => {
+  const w = fakeWorld();
+  const p = new Player(w.engine, { announce: 'never' }, { wait: w.wait });
+  p.add(U('a', 'Ez egy közepesen hosszú mondat, amit éppen mond.'));
+  await w.advance(600);
+  assert.equal(p.rate, 1, 'egyedül nem siet');
+  p.add(U('a', 'Rövid folytatás.', { cont: true }));
+  assert.equal(p.rate, 1.15, 'az új sor érkezésekor rögtön vált');
+  assert.deepEqual(w.spoken[0].rateChanges.map(c => c.r), [1.15], 'a futó mondat tempóját is átállítja');
+  assert.equal(w.spoken[0].rateChanges[0].at, 600);
+  await w.advance(20000);
+  assert.equal(w.spoken[0].cancelled, false, 'nem vágja el, csak gyorsít');
+  assert.equal(p.history.length, 2);
 });
 
 test('Player: ritkítás a tömegszereplőket dobja, a nevesítettet megtartja', async () => {

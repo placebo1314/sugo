@@ -134,6 +134,7 @@ h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
       <select id="sAnn"><option value="first">Első megszólaláskor</option><option value="never">Soha</option><option value="always">Mindig</option></select></label>
     <label><span>Alaptempó (×)</span><input type="number" id="sBase" min="0.6" max="1.6" step="0.05"></label>
     <label><span>Tempóplafon (×)<small>Lemaradásnál eddig gyorsíthat.</small></span><input type="number" id="sMax" min="1" max="2.5" step="0.05"></label>
+    <label><span>Gyorsítás új szövegnél (+×)<small>Ennyivel gyorsít azonnal, ha új felirat jön, de az előzőt még mondja. 0 = kikapcsolva.</small></span><input type="number" id="sNudge" min="0" max="0.5" step="0.05"></label>
     <label><span>Ritkítás kezdete (mp)<small>Ekkora lemaradás fölött a tömegszereplők sorai kiesnek.</small></span><input type="number" id="sDrop" min="4" max="30" step="1"></label>
     <label><span>Szöveg megállapodási ideje (ms)</span><input type="number" id="sSettle" min="150" max="1200" step="50"></label>
     <label><span>OCR minimális bizonyosság (0–100)</span><input type="number" id="sConf" min="0" max="95" step="5"></label>
