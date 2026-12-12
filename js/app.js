@@ -13,7 +13,7 @@ const store = {
 
 const cfg = Object.assign({
   src: 'sim', scene: 0, mode: 'vegyes', announce: 'first', base: 1.0, max: 1.6, dropAt: 10,
-  settleMs: 350, minConf: 60, online: false, voiceURI: '', whiteOnly: true,
+  settleMs: 350, minConf: 60, online: false, voiceURI: '', whiteOnly: true, claudeTr: true,
   roi: { x: 0.08, y: 0.68, w: 0.84, h: 0.27 },
 }, store.get('sugo.cfg', {}));
 if (params.get('src')) cfg.src = params.get('src');
@@ -140,11 +140,35 @@ async function onlineTranslate(en) {
   } catch { /* nincs net vagy időtúllépés */ }
   return null;
 }
-async function translate(en) {
+// A Claude appon belüli nézetben az ismeretlen sorokat Claude fordítja (a te keretedből megy, ezért kapcsolható).
+let sampler = null, samplerOffUntil = 0;
+const recentPairs = []; // az utolsó néhány (angol → magyar) sor kontextusnak
+async function claudeTranslate(en, speaker) {
+  if (!sampler || !cfg.claudeTr || performance.now() < samplerOffUntil) return null;
+  const ctx = recentPairs.slice(-4).map(p => `${p.sp || 'Narrátor'}: ${p.en} → ${p.hu}`).join('\n');
+  const prompt = 'Videójáték angol feliratát fordítod magyarra, felolvasáshoz. Természetes, beszélt magyar, tömör. '
+    + 'A neveket ne fordítsd le. Csak a magyar fordítást írd ki, semmi mást, idézőjel nélkül.\n'
+    + (ctx ? 'Előzmény:\n' + ctx + '\n' : '') + `Fordítandó sor (${speaker || 'narrátor'}): ${en}`;
+  try {
+    const ac = new AbortController();
+    const to = setTimeout(() => ac.abort(), 9000);
+    const r = await sampler(prompt, { modelTier: 'quick', signal: ac.signal });
+    clearTimeout(to);
+    const t = (r?.text || '').trim().replace(/^["„”']+|["„”']+$/g, '');
+    return t && t.length < en.length * 4 + 40 ? t : null;
+  } catch (e) {
+    if (e?.code === 'not_granted') sampler = null;
+    else if (e?.code === 'rate_limited') samplerOffUntil = performance.now() + 30000;
+    return null;
+  }
+}
+async function translate(en, speaker) {
   const hit = pack.find(en);
   if (hit) return { hu: hit.hu, sp: hit.sp, en: hit.en, src: 'csomag' };
   const k = norm(en);
   if (tcache[k]) return { hu: tcache[k], src: 'tár' };
+  const viaClaude = await claudeTranslate(en, speaker);
+  if (viaClaude) { tcache[k] = viaClaude; store.set('sugo.tcache', tcache); return { hu: viaClaude, src: 'Claude' }; }
   let hu = await browserTranslate(en), src = 'böngésző';
   if (!hu) { hu = await onlineTranslate(en); src = 'online'; }
   if (hu) { tcache[k] = hu; store.set('sugo.tcache', tcache); return { hu, src }; }
@@ -156,9 +180,10 @@ async function handleLine(ev) {
   let { speaker, text } = parseSpeaker(ev.text);
   if (!text) return;
   if (!speaker && ev.cont) speaker = lastSpeaker;
-  const tr = await translate(text);
+  const tr = await translate(text, speaker);
   if (!speaker && tr?.sp && !ev.cont) speaker = tr.sp;
   lastSpeaker = speaker;
+  if (tr) { recentPairs.push({ sp: speaker, en: text, hu: tr.hu }); if (recentPairs.length > 8) recentPairs.shift(); }
   if (!tr) {
     if (!collected.includes(text)) { collected.push(text); store.set('sugo.collected', collected); renderPack(); }
     log.push({ name: speaker || 'Narrátor', en: text, hu: '', state: 'nofordítás', src: '' });
@@ -189,12 +214,20 @@ async function getWorker() {
   if (worker) return worker;
   const base = new URL('../vendor/tess/', import.meta.url).href;
   // az OCR-motort csak akkor töltjük be, amikor először kell (a szimulátorhoz nem kell)
-  if (!window.Tesseract && !inArtifact) {
+  setStatus('OCR-motor betöltése… (első alkalommal ~15 MB, fél percig is tarthat)');
+  if (!window.Tesseract) {
     await new Promise(res => { const sc = document.createElement('script'); sc.src = base + 'tesseract.min.js'; sc.onload = sc.onerror = res; document.head.append(sc); });
   }
-  if (!window.Tesseract) throw new Error(inArtifact ? 'A Claude appon belüli nézetben nincs OCR-motor; itt csak a Szimulátor működik.' : 'Az OCR-motor nem töltődött be. Frissítsd az oldalt, vagy használd a Szimulátort.');
-  setStatus('OCR-motor betöltése… (első alkalommal ~15 MB)');
-  worker = await Tesseract.createWorker('eng', 1, {
+  if (!window.Tesseract) throw new Error('Az OCR-motor nem töltődött be. Frissítsd az oldalt, vagy használd a Szimulátort.');
+  // A Claude appon belüli nézet nem szolgál ki .gz fájlt, ezért ott a nyelvi adat egy .js fájlba csomagolva érkezik.
+  let langs = 'eng';
+  if (inArtifact) {
+    const b64 = (await import('../vendor/tess/eng-data.js')).default;
+    const bin = atob(b64), data = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
+    langs = [{ code: 'eng', data }];
+  }
+  worker = await Tesseract.createWorker(langs, 1, {
     workerPath: base + 'worker.min.js', corePath: base, langPath: base, gzip: true, workerBlobURL: false, cacheMethod: 'none',
   });
   await worker.setParameters({ tessedit_pageseg_mode: '6' });
@@ -359,14 +392,22 @@ async function simLoop() {
 
 // ---------- indítás / leállítás ----------
 function setStatus(s) { $('status').textContent = s; }
+let claudeWarmed = false;
+function claudeWarm() { // az első hívás engedélyt kér; ezt az Indít koppintásához kötjük
+  if (claudeWarmed) return; claudeWarmed = true;
+  sampler('Válaszolj egy szóval: kész', { modelTier: 'quick' }).catch(e => { if (e?.code === 'not_granted') sampler = null; });
+}
 let claudeTried = false;
 async function start() {
   if (running) return;
   if (inArtifact && !claudeTried && !params.get('mock')) {
     claudeTried = true;
     const t = await Promise.race([window.claude.use('tts'), new Promise(r => setTimeout(() => r(null), 3000))]).catch(() => null);
+    sampler = await Promise.race([window.claude.use('sample'), new Promise(r => setTimeout(() => r(null), 3000))]).catch(() => null);
+    $('rowClaudeTr').classList.toggle('hidden', !sampler);
     if (t) { engine = new ClaudeSpeech(t); $('voiceWarn').textContent = 'Ebben a nézetben a Claude felolvasója szól (négy hang). A végleges, telefonos magyar hangok a böngészős változatban hallhatók.'; $('voiceWarn').classList.remove('hidden'); }
   }
+  if (sampler && cfg.claudeTr && cfg.src !== 'sim') claudeWarm();
   stab = new Stabilizer({ settleMs: cfg.settleMs, known: t => pack.find(parseSpeaker(t).text)?.hu || null });
   lastSpeaker = null;
   makePlayer();
@@ -388,7 +429,7 @@ async function start() {
     }
   } catch (e) {
     stop(cfg.src !== 'camera' ? (e.message || String(e))
-      : inArtifact ? 'A Claude appon belül a kamera tiltva van. Itt csak a Szimulátor működik; a kamerás változat a böngészőben nyitható meg.'
+      : inArtifact ? 'A Claude appon belül a kamera tiltva van. Itt a Szimulátor és a Videófájl működik: vedd fel a telefonnal a képernyőt, és azt a felvételt add meg.'
       : 'A kamera nem indult el: ' + (e.message || e.name) + '. Engedélyezd a kamerát az oldalnak (HTTPS kell hozzá).');
   }
   window.__sugo.started = true;
@@ -531,6 +572,8 @@ function bind() {
   }
   $('sWhite').checked = cfg.whiteOnly;
   $('sWhite').onchange = () => { cfg.whiteOnly = $('sWhite').checked; saveCfg(); };
+  $('sClaudeTr').checked = cfg.claudeTr;
+  $('sClaudeTr').onchange = () => { cfg.claudeTr = $('sClaudeTr').checked; saveCfg(); };
   $('sOnline').checked = cfg.online;
   $('sOnline').onchange = () => { cfg.online = $('sOnline').checked; saveCfg(); };
   $('sVoice').onchange = () => { cfg.voiceURI = $('sVoice').value; saveCfg(); engine.refresh(); };
@@ -538,8 +581,15 @@ function bind() {
   $('sFile').onchange = () => {
     const f = $('sFile').files[0]; if (!f) return;
     const v = $('video'); v.srcObject = null; v.src = URL.createObjectURL(f); v.muted = true; v.loop = false;
-    setStatus('Videó betöltve: ' + f.name);
+    v.addEventListener('loadeddata', () => { v.currentTime = Math.min(1, (v.duration || 2) / 2); }, { once: true }); // látsszon egy képkocka a keret kijelöléséhez
+    setStatus('Videó betöltve. Húzással jelöld ki a feliratsávot, aztán Indít.');
   };
+  $('video').addEventListener('ended', async () => {
+    if (!running || cfg.src !== 'file') return;
+    await sleep(1200); await chain;
+    while (running && (player.cur || player.queue.length)) await sleep(200);
+    if (running) stop('A videó véget ért.');
+  });
   $('video').addEventListener('loadedmetadata', () => {
     const v = $('video'); $('stage').style.aspectRatio = v.videoWidth + ' / ' + v.videoHeight;
   });

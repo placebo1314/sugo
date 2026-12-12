@@ -123,7 +123,7 @@ h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
 </style>
 <section id="tab-set" class="hidden">
   <div class="form">
-    <label><span>Forrás<small>Szimulátor: kamera nélkül. Kamera: a telefon a képernyő előtt. Videófájl: felvett játékrészlet.</small></span>
+    <label><span>Forrás<small>Szimulátor: kamera nélkül. Kamera: a telefon a képernyő előtt. Videófájl: a telefonnal felvett képernyő.</small></span>
       <select id="sSrc"><option value="sim">Szimulátor</option><option value="camera">Kamera</option><option value="file">Videófájl</option></select></label>
     <label id="rowScene"><span>Szimulált jelenet</span>
       <select id="sScene"></select></label>
@@ -139,6 +139,7 @@ h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
     <label><span>OCR minimális bizonyosság (0–100)</span><input type="number" id="sConf" min="0" max="95" step="5"></label>
     <label><span>Fehér feliratra szűrés<small>Csak a fehér betűket hagyja meg a képből. Kapcsold ki, ha a játék felirata színes.</small></span><input type="checkbox" id="sWhite"></label>
     <label><span>Magyar hang</span><select id="sVoice"></select></label>
+    <label id="rowClaudeTr" class="hidden"><span>Claude fordítja az ismeretlen sorokat<small>Csak ebben a Claude-on belüli nézetben. A saját Claude-keretedből megy; az első használatkor engedélyt kér.</small></span><input type="checkbox" id="sClaudeTr"></label>
     <label><span>Online tartalék fordító<small>Az ismeretlen sorokat a MyMemory nyilvános fordítónak küldi el. Kikapcsolva csak a csomag sorai szólalnak meg.</small></span><input type="checkbox" id="sOnline"></label>
     <button id="btnTestVoice">Hangpróba</button>
     <p class="note hidden warn" id="voiceWarn"></p>
