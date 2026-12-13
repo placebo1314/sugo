@@ -13,9 +13,12 @@ const store = {
 
 const cfg = Object.assign({
   src: 'sim', scene: 0, mode: 'vegyes', announce: 'first', base: 1.0, max: 1.6, dropAt: 10, nudge: 0.15,
-  settleMs: 350, minConf: 60, online: false, voiceURI: '', whiteOnly: true, claudeTr: true,
+  // settleMs: 350, minConf: 60, online: false, voiceURI: '', whiteOnly: true, claudeTr: true,   // [VÁLTOZÁS v2] régi alapérték
+  settleMs: 350, minConf: 60, online: !window.claude?.use, voiceURI: '', whiteOnly: true, claudeTr: true, // [VÁLTOZÁS v2] telefonon (Claude-on kívül) az online fordító alapból BE
   roi: { x: 0.08, y: 0.68, w: 0.84, h: 0.27 },
 }, store.get('sugo.cfg', {}));
+// [VÁLTOZÁS v2] egyszeri átállás: a korábban elmentett "online: false" ne tartsa némán a telefont
+if (!(cfg.cfgVer >= 2)) { if (!window.claude?.use) cfg.online = true; cfg.cfgVer = 2; }
 if (params.get('src')) cfg.src = params.get('src');
 const saveCfg = () => store.set('sugo.cfg', cfg);
 
