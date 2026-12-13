@@ -23,6 +23,7 @@ h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
 .tag{display:inline-block;font-size:.72rem;padding:.05rem .4rem;border-radius:6px;border:1px solid var(--line);color:var(--dim);margin-left:.3rem;white-space:nowrap}
 .hidden{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+  .row { display: flex; gap: 8px; margin: 8px 0; } .row button { flex: 1; } /* [VÁLTOZÁS v2] */
 </style>
 </head>
 <body>
@@ -95,6 +96,8 @@ h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
 </div>
 
 <section id="tab-log">
+  <!-- [VÁLTOZÁS v2] hibakereső gombok -->
+  <div class="row"><button id="btnLogCopy">Napló másolása</button><button id="btnRoiShot">Feliratsáv-kép letöltése</button></div>
   <ul class="log" id="log"></ul>
   <p class="empty" id="logEmpty">Még nincs felolvasott sor. Egy sorra koppintva újra elmondja.</p>
 </section>

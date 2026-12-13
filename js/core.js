@@ -200,6 +200,10 @@ export class Stabilizer {
 }
 
 // ---------- szövegkönyv-csomag ----------
+// [VÁLTOZÁS v2] a YouTube által kicsillagozott szavak
+const SWEAR = /\b(?:mother)?fuck\w*|\bf+u+c+k+\w*|\bsh[i1]t\w*|\bbitch\w*|\bcunt\w*|\bpuss(?:y|ies)\b|\bnigg\w*|\bwhore\w*/gi;
+export const stripSwears = s => (s || '').replace(SWEAR, ' ').replace(/\s+/g, ' ').trim();
+
 export class Pack {
   constructor(data = {}) {
     this.game = data.game || 'névtelen';
@@ -218,8 +222,17 @@ export class Pack {
     });
   }
 
-  // { hu, sp, score } vagy null
+  // [VÁLTOZÁS v2] előbb szó szerint, aztán káromkodás nélkül is keres:
+  // a YouTube-feliratból épült csomagból ezek hiányoznak, a játék felirata viszont kiírja őket
   find(en, minScore = 0.82) {
+    const hit = this._find(en, minScore);
+    if (hit) return hit;
+    const loose = stripSwears(en);
+    return norm(loose) && norm(loose) !== norm(en) ? this._find(loose, minScore) : null;
+  }
+
+  // { hu, sp, score } vagy null
+  _find(en, minScore = 0.82) { // [VÁLTOZÁS v2] régi neve: find
     const n = norm(en);
     if (!n) return null;
     if (this.exact.has(n)) {

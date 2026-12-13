@@ -322,3 +322,13 @@ test('Player: szünet, ugrás, ismétlés', async () => {
   assert.equal(w.spoken.at(-1).text, 'Ezt a mondatot félbevágja a szünet gomb.');
   assert.equal(w.spoken.at(-1).cancelled, false);
 });
+
+// [VÁLTOZÁS v2]
+test('Pack: káromkodás nélküli csomagsor megtalálja a kiírt feliratot', async () => {
+  const { stripSwears } = await import('../js/core.js');
+  assert.equal(stripSwears("You're fucking dead."), "You're dead.");
+  const p = new Pack({ lines: [{ en: "You're dead.", hu: 'Halott vagy.' }, { en: 'Get the money.', hu: 'Hozd a pénzt.' }] });
+  assert.equal(p.find("You're fucking dead.")?.hu, 'Halott vagy.');
+  assert.equal(p.find('Get the fucking money.')?.hu, 'Hozd a pénzt.');
+  assert.equal(p.find('Where is the boat?'), null);
+});

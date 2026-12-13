@@ -199,7 +199,16 @@ async function claudeTranslate(en, speaker) {
   }
 }
 async function translate(en, speaker) {
-  const hit = pack.find(en);
+  // const hit = pack.find(en);   // [VÁLTOZÁS v2]
+  let hit = pack.find(en);
+  // [VÁLTOZÁS v2] több mondatos feliratnál mondatonként is keres; csak akkor csomag, ha minden mondata megvan
+  if (!hit) {
+    const parts = en.split(/(?<=[.?!])\s+/).filter(p => norm(p));
+    if (parts.length > 1) {
+      const hs = parts.map(p => pack.find(p));
+      if (hs.every(Boolean)) hit = { hu: hs.map(h => h.hu).join(' '), sp: hs.find(h => h.sp)?.sp || null, en };
+    }
+  }
   if (hit) return { hu: hit.hu, sp: hit.sp, en: hit.en, src: 'csomag' };
   const k = norm(en);
   if (tcache[k]) return { hu: tcache[k], src: 'tár' };
@@ -326,6 +335,9 @@ async function ocrLoop() {
         const now = performance.now();
         $('mOcr').firstElementChild.textContent = Math.round(now - t0) + ' ms';
         ocrSeen = { text, conf: Math.round(data.confidence) };
+        // [VÁLTOZÁS v2] diagnosztika a "Napló másolása" gombhoz: mit látott nyersen az OCR
+        const raw = (data.text || '').replace(/\s+/g, ' ').trim();
+        if (raw && raw !== ocrTrace.at(-1)?.raw) { ocrTrace.push({ t: Math.round(now / 1000), ms: Math.round(now - t0), conf: Math.round(data.confidence), raw: raw.slice(0, 160), kept: text.slice(0, 160) }); if (ocrTrace.length > 80) ocrTrace.shift(); }
         feed(text, now);
       } catch (e) { console.error(e); }
     }
@@ -333,6 +345,7 @@ async function ocrLoop() {
   }
 }
 let ocrSeen = null;
+const ocrTrace = []; // [VÁLTOZÁS v2]
 // Szavanként szűrünk: a háttérből tévesen "kiolvasott" szemét bizonyossága alacsony, a valódi feliraté magas.
 function pickWords(data) {
   const words = data.words;
@@ -652,6 +665,37 @@ function bind() {
       await loadPack(data); store.set('sugo.pack', data);
       setStatus('Csomag betöltve: ' + pack.game);
     } catch (e) { setStatus('A csomag nem olvasható: ' + e.message); }
+  };
+  // [VÁLTOZÁS v2] napló másolása / feliratsáv-kép letöltése a hibakereséshez
+  $('btnLogCopy').onclick = async () => {
+    const ms = ocrTrace.map(o => o.ms).sort((a, b) => a - b);
+    const lines = [
+      `Súgó napló — ${new Date().toISOString()}`,
+      `Eszköz: ${navigator.userAgent}`,
+      `Kijelző: ${screen.width}x${screen.height}, kamera: ${$('video')?.videoWidth || '-'}x${$('video')?.videoHeight || '-'}`,
+      `Csomag: ${pack.game} (${pack.lines.length} sor), magyar hang: ${engine?.voice?.name || engine?.voices?.length || '-'}`,
+      `Beállítás: ${JSON.stringify({ ...cfg, roi: undefined })}`,
+      `ROI: ${JSON.stringify(cfg.roi)}`,
+      `OCR idő (ms): ${ms.length ? `min ${ms[0]}, medián ${ms[ms.length >> 1]}, max ${ms[ms.length - 1]}, minták ${ms.length}` : 'nincs adat'}`,
+      '', '--- Felolvasott / talált sorok ---',
+      ...log.slice(-120).map(u => `[${u.state}${u.src ? '|' + u.src : ''}] ${u.name}: ${u.en}${u.hu ? '  =>  ' + u.hu : ''}`),
+      '', '--- Nyers OCR (mit látott / mit tartott meg) ---',
+      ...ocrTrace.map(o => `${o.t}s ${o.ms}ms c${o.conf} | ${o.raw}${o.kept !== o.raw ? '  ->  ' + (o.kept || '(eldobva)') : ''}`),
+    ];
+    const txt = lines.join('\n');
+    let ok = false;
+    try { await navigator.clipboard.writeText(txt); ok = true; } catch { /* lent a tartalék */ }
+    if (!ok) {
+      const ta = document.createElement('textarea'); ta.value = txt; document.body.append(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      ta.remove();
+    }
+    setStatus(ok ? 'Napló a vágólapon, illeszd be a chatbe.' : 'A másolást a böngésző nem engedte.');
+  };
+  $('btnRoiShot').onclick = () => {
+    const c = grabRoi();
+    if (!c) { setStatus('Nincs kép: indítsd el a kamerát vagy a videót.'); return; }
+    c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'sugo-feliratsav.png'; a.click(); }, 'image/png');
   };
   $('btnPackDemo').onclick = async () => { store.set('sugo.pack', null); await loadPack(await (await fetch('packs/demo.json')).json()); setStatus('Demócsomag aktív.'); };
   const collJson = () => JSON.stringify({ game: pack.game, lines: collected.map(en => ({ en, hu: '' })) }, null, 1);
