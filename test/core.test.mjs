@@ -373,3 +373,39 @@ test('Pack.variant: gyakori fordulat változatai, ismétlés nélkül', () => {
   assert.equal(seen.size, 3);
   assert.equal(p.variant('Get in the car.', 'Szállj be.'), 'Szállj be.');
 });
+
+// [VÁLTOZÁS v6]
+test('Pack jelenetzár: a jelenet végén nem fut tovább, 3 tévedés után elenged, az egész jelenetet előtölti', () => {
+  const L = (t, c) => ({ en: t, hu: 'HU:' + t, s: 0, ...(c != null ? { c } : {}) });
+  const p = new Pack({ scenes: [], lines: [
+    L('You really stole this car for your mom?', 0), L('She is trying to become a real estate broker.', 0), L('Maybe change the plates first.', 0),
+    L('Thanks for the tip.', 0),
+    L('The next scene starts with something totally different.', 1), L('Maybe change the oil first.', 1),
+    L('Random ambient line about the weather today.'),
+  ] });
+  assert.equal(p.locate('You really stole this car for your mom?').idx, 0);
+  assert.deepEqual(p.upcoming().map(l => l.en), ['She is trying to become a real estate broker.', 'Maybe change the plates first.', 'Thanks for the tip.']);
+  assert.equal(p.locate('Thanks for the tip').idx, 3);
+  // a jelenet véget ért: a következő jelenet sorát nem a gyenge környékbeli egyezés találja, hanem a globális keresés
+  assert.equal(p.locate('Maybe change the oil first.').idx, 5);
+  // három nem illő sor után elenged
+  p.anchor = 0; p.miss = 0;
+  for (const t of ['Xyzzy plugh frobnicate.', 'Qwerty asdf zxcv uiop.', 'Lorem ipsum dolor sit.']) p.locate(t);
+  assert.equal(p.anchor, -1);
+});
+test('swearLine: csak káromkodásból álló sor cifra magyarul', async () => {
+  const { swearLine } = await import('../js/core.js');
+  assert.ok(swearLine('What the fuck?'));
+  assert.ok(swearLine('Oh shit!'));
+  assert.match(swearLine('Fuck you, Lucia!'), /Lucia/);
+  assert.equal(swearLine('What the fuck are you doing here?'), null);
+  assert.equal(swearLine('Get in the car.'), null);
+});
+
+// [VÁLTOZÁS v6]
+test('Pack: a ✱-os (kicsillagozott) sor csak káromkodó feliratra szól', () => {
+  const p = new Pack({ lines: [{ en: '✱ you.', hu: 'Baszd meg!' }, { en: 'You.', hu: 'Te.' }, { en: 'What the ✱ is this place, bro?', hu: 'Mi a fasz ez a hely, tesó?' }] });
+  assert.equal(p.find('You.').hu, 'Te.');
+  assert.equal(p.find('What the fuck is this place, bro?').hu, 'Mi a fasz ez a hely, tesó?');
+  assert.equal(p.find('What the shit is this place bro').hu, 'Mi a fasz ez a hely, tesó?');
+});

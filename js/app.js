@@ -1,6 +1,6 @@
 // Súgó — böngészős demó. Kamera/videó/szimulátor → OCR → stabilizáló → szerep → fordítás → hang.
 import {
-  norm, cleanOcr, parseSpeaker, crowdParts, Stabilizer, Pack, VoiceAllocator, Player, estDur,
+  norm, cleanOcr, parseSpeaker, crowdParts, Stabilizer, Pack, VoiceAllocator, Player, estDur, swearLine, // [VÁLTOZÁS v6] + swearLine
 } from './core.js';
 
 const $ = id => document.getElementById(id);
@@ -248,6 +248,9 @@ async function prefetchAhead() {
   } finally { prefetching = false; }
 }
 async function translate(en, speaker) {
+  // [VÁLTOZÁS v6] csak káromkodásból álló sor: cifra magyar változat, csomag nélkül is
+  const sw = swearLine(en);
+  if (sw) return { hu: sw, sp: null, en, src: 'káromkodás' };
   // const hit = pack.find(en);   // [VÁLTOZÁS v2]
   // let hit = pack.find(en);     // [VÁLTOZÁS v3] horgonyos keresés: a jelenet környékén engedékenyebb
   let hit = pack.locate(en);

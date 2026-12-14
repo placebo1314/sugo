@@ -202,7 +202,61 @@ export class Stabilizer {
 // ---------- szövegkönyv-csomag ----------
 // [VÁLTOZÁS v2] a YouTube által kicsillagozott szavak
 const SWEAR = /\b(?:mother)?fuck\w*|\bf+u+c+k+\w*|\bsh[i1]t\w*|\bbitch\w*|\bcunt\w*|\bpuss(?:y|ies)\b|\bnigg\w*|\bwhore\w*/gi;
-export const stripSwears = s => (s || '').replace(SWEAR, ' ').replace(/\s+/g, ' ').trim();
+// export const stripSwears = s => (s || '').replace(SWEAR, ' ').replace(/\s+/g, ' ').trim();   // [VÁLTOZÁS v6] + ✱
+const SWEAR1 = new RegExp(SWEAR.source, 'i'); // [VÁLTOZÁS v6] állapot nélküli változat a .test-hez
+const swKey = s => norm(s.replace(/(✱\s*)+/g, ' xswx ')); // [VÁLTOZÁS v6]
+export const stripSwears = s => (s || '').replace(SWEAR, ' ').replace(/✱/g, ' ').replace(/\s+/g, ' ').trim();
+
+// [VÁLTOZÁS v6] csak káromkodásból álló sorok: a játék kiírja, a YouTube-felirat kicsillagozza, így a
+// csomagban nincs megfelelőjük. Cifra magyar változatok, váltogatva.
+const SWEAR_HU = {
+  'fuck': ['Bassza meg!', 'A kurva életbe!', 'Az isten bassza meg!', 'Bazmeg!'],
+  'fucking hell': ['A kurva életbe!', 'Bassza meg az isten!', 'Kurva élet!'],
+  'oh fuck': ['Ó, bassza meg!', 'Ó, a kurva életbe!', 'Jaj, bazmeg!'],
+  'shit': ['Szar!', 'A rohadt életbe!', 'Bassza meg!', 'A francba!'],
+  'oh shit': ['Ó, a kurva életbe!', 'Jaj, bassza meg!', 'Ó, szar!', 'Ó, az anyját!'],
+  'holy shit': ['Szent szar!', 'A jó kurva életbe!', 'Az anyját!', 'Ez kurva durva!'],
+  'what the fuck': ['Mi a kurva élet?', 'Mi a faszom?', 'Mi a lófasz?', 'Mi a büdös franc?'],
+  'what the shit': ['Mi a szar?', 'Mi a franc?'],
+  'fuck you': ['Baszd meg!', 'Kapd be!', 'Menj a picsába!', 'Kurva anyád!'],
+  'fuck off': ['Húzz a picsába!', 'Takarodj a francba!', 'Kopj le, bazmeg!'],
+  'fuck this': ['Leszarom!', 'Szarok rá!', 'A kurva életbe ezzel!'],
+  'fuck that': ['Azt már nem, bazmeg!', 'Leszarom!', 'Lófaszt!'],
+  'fuck me': ['Bassza meg!', 'A kurva életbe!', 'Basszus, ez nem igaz!'],
+  'motherfucker': ['Anyabaszó!', 'Te geci!', 'Te rohadt szemétláda!'],
+  'son of a bitch': ['Kurva anyád!', 'Te szemétláda!', 'Az a kurva anyja!'],
+  'bitch': ['Ribanc!', 'Kurva!', 'Rohadék!'],
+  'bullshit': ['Faszság!', 'Lószar!', 'Hülyeség, bazmeg!'],
+  'goddamn it': ['Az isten bassza meg!', 'Az istenit neki!', 'Istenverte francba!'],
+  'god damn it': ['Az isten bassza meg!', 'Az istenit neki!', 'Istenverte francba!'],
+  'goddamn': ['Az istenit!', 'Istenverte!', 'A kurva életbe!'],
+  'shut the fuck up': ['Kussolj, bazmeg!', 'Pofa be!', 'Fogd be a pofád!'],
+  'get the fuck out': ['Húzz el a picsába!', 'Takarodj innen, bazmeg!'],
+  'get the fuck out of here': ['Húzz el a picsába innen!', 'Takarodj innen, bazmeg!'],
+  'are you fucking kidding me': ['Most szórakozol velem, bazmeg?', 'Ezt nem mondod komolyan, a kurva életbe?'],
+  'piece of shit': ['Szaralak!', 'Rohadék!', 'Mocskos szemétláda!'],
+  'asshole': ['Seggfej!', 'Pöcs!', 'Seggarc!'],
+  'dickhead': ['Faszfej!', 'Fasszopó!'],
+  'jesus christ': ['Jézusom!', 'Te jó isten!', 'Jézus Mária!'],
+};
+const SWEAR_TAIL = new Set(['man', 'bro', 'dude', 'homie', 'buddy', 'jay', 'jason', 'lucia', 'lou', 'cal', 'brian', 'donnie']);
+const swearLast = new Map();
+export function swearLine(en) {
+  let n = norm(en);
+  if (!n) return null;
+  let tail = '';
+  const ws = n.split(' ');
+  if (ws.length > 1 && SWEAR_TAIL.has(ws.at(-1))) { tail = ws.pop(); n = ws.join(' '); }
+  if (n.startsWith('oh ') && !SWEAR_HU[n]) n = n.slice(3);
+  const alts = SWEAR_HU[n];
+  if (!alts) return null;
+  let i = Math.floor(Math.random() * alts.length);
+  if (i === swearLast.get(n)) i = (i + 1) % alts.length;
+  swearLast.set(n, i);
+  let hu = alts[i];
+  if (tail && !['man', 'bro', 'dude', 'homie', 'buddy'].includes(tail)) hu = hu.replace(/([!?.])$/, ', ' + tail[0].toUpperCase() + tail.slice(1) + '$1');
+  return hu;
+}
 
 export class Pack {
   constructor(data = {}) {
@@ -210,16 +264,29 @@ export class Pack {
     this.lines = data.lines || [];
     this.characters = data.characters || {};
     this.exact = new Map();
+    this.exactSw = new Map(); // [VÁLTOZÁS v6] "What the ✱ is this?" -> a káromkodásos sor
     this.byToken = new Map();
     this.freq = new Map();   // [VÁLTOZÁS v3] hányszor szerepel ugyanaz a sor (a gyakori töltelék nem horgonyoz)
     this.anchor = -1;        // [VÁLTOZÁS v3] az utoljára biztosan felismert sor helye a szövegkönyvben
     this.phr = data.phr || {}; // [VÁLTOZÁS v4] gyakori fordulatok változatai: norm(en) -> [hu, hu2, ...]
     this.phrLast = new Map();
+    // [VÁLTOZÁS v6] jelenetek (format 2): c = jelenet-azonosító, a jelenet sorai egymás után állnak
+    this.scenes = !!data.scenes;
+    this.sceneStart = new Map(); this.sceneEnd = new Map();
+    this.lines.forEach((l, i) => {
+      if (l.c == null) return;
+      if (!this.sceneStart.has(l.c)) this.sceneStart.set(l.c, i);
+      this.sceneEnd.set(l.c, i);
+    });
+    this.miss = 0;
     this.lines.forEach((l, i) => {
       const n = norm(l.en);
       if (!n) return;
       this.freq.set(n, (this.freq.get(n) || 0) + 1);
-      if (!this.exact.has(n)) this.exact.set(n, i);
+      // if (!this.exact.has(n)) this.exact.set(n, i);   // [VÁLTOZÁS v6]
+      const star = l.en.includes('✱');
+      if (star) this.exactSw.set(swKey(l.en), i);
+      if (!this.exact.has(n) || (!star && this.lines[this.exact.get(n)].en.includes('✱'))) this.exact.set(n, i);
       for (const tok of new Set(n.split(' ').filter(w => w.length > 3))) {
         if (!this.byToken.has(tok)) this.byToken.set(tok, []);
         this.byToken.get(tok).push(i);
@@ -240,6 +307,10 @@ export class Pack {
   _find(en, minScore = 0.82) { // [VÁLTOZÁS v2] régi neve: find
     const n = norm(en);
     if (!n) return null;
+    if (SWEAR1.test(en) && this.exactSw.size) { // [VÁLTOZÁS v6] káromkodó felirat: előbb a ✱-os csomagsor
+      const i = this.exactSw.get(swKey(en.replace(SWEAR, ' ✱ ')));
+      if (i != null) { const l = this.lines[i]; return { hu: l.hu, sp: l.sp || null, en: l.en, score: 1, idx: i }; }
+    }
     if (this.exact.has(n)) {
       const l = this.lines[this.exact.get(n)];
       return { hu: l.hu, sp: l.sp || null, en: l.en, score: 1, idx: this.exact.get(n) }; // [VÁLTOZÁS v3] + idx
@@ -269,12 +340,22 @@ export class Pack {
     let best = null;
     if (this.anchor >= 0) {
       const src = this.lines[this.anchor].s ?? 0;
-      const lo = Math.max(0, this.anchor - back), hi = Math.min(this.lines.length - 1, this.anchor + ahead);
+      // const lo = Math.max(0, this.anchor - back), hi = Math.min(this.lines.length - 1, this.anchor + ahead);   // [VÁLTOZÁS v6]
+      let lo = Math.max(0, this.anchor - back), hi = Math.min(this.lines.length - 1, this.anchor + ahead);
+      const scene = this.lines[this.anchor].c;
+      if (scene != null) {         // jelenetben: a jelenet végéig keres, azon túl soha
+        lo = Math.max(this.sceneStart.get(scene), this.anchor - back);
+        hi = this.sceneEnd.get(scene);
+      } else if (this.scenes) {    // jeleneten kívüli sor (format 2): csak a közvetlen környezet
+        hi = Math.min(this.lines.length - 1, this.anchor + 8);
+      }
       for (let i = lo; i <= hi; i++) {
         const l = this.lines[i];
         if ((l.s ?? 0) !== src) continue;
+        if (scene != null && l.c !== scene) continue;
         let sc = lineScore(en, l.en);
         if (sc < nearMin) continue;
+        if (i < this.anchor && sc < 0.85) continue; // [VÁLTOZÁS v6] visszafelé csak biztos egyezés (ne a hasonló korábbi sort mondja újra)
         // a közvetlenül következő sor a legvalószínűbb; visszafelé és messze előre kicsit kevésbé
         sc -= i < this.anchor ? 0.06 : i === this.anchor ? 0.03 : Math.max(0, i - this.anchor - 1) * 0.004;
         if (!best || sc > best.score) best = { i, score: sc };
@@ -282,9 +363,11 @@ export class Pack {
     }
     if (best) {
       const l = this.lines[best.i];
-      if (!peek) this.anchor = best.i;
+      if (!peek) { this.anchor = best.i; this.miss = 0; } // [VÁLTOZÁS v6] + miss
       return { hu: l.hu, sp: l.sp || null, en: l.en, score: best.score, idx: best.i, near: true };
     }
+    // [VÁLTOZÁS v6] ha három sor egymás után nem illik a jelenetbe, elengedjük (más jelenet vagy játékmenet jön)
+    if (!peek && this.anchor >= 0 && ++this.miss >= 3) { this.anchor = -1; this.miss = 0; }
     // globális keresés: pontos / elmosódott, aztán csonka sor (a felirat fele) tartalmazás alapján
     let hit = this.find(en);
     if (!hit) {
@@ -299,7 +382,7 @@ export class Pack {
     if (!hit) return null;
     // csak jellegzetes sor helyezi át a horgonyt: elég hosszú és nem ismétlődik sokszor
     const n = norm(hit.en);
-    if (!peek && n.split(' ').length >= 4 && (this.freq.get(n) || 1) <= 2) this.anchor = hit.idx;
+    if (!peek && n.split(' ').length >= 4 && (this.freq.get(n) || 1) <= 2) { this.anchor = hit.idx; this.miss = 0; } // [VÁLTOZÁS v6] + miss
     return { ...hit, near: false };
   }
 
@@ -318,6 +401,9 @@ export class Pack {
   // a horgony utáni következő sorok (előfordításhoz)
   upcoming(k = 4) {
     if (this.anchor < 0) return [];
+    // [VÁLTOZÁS v6] jelenetben az egész hátralévő jelenetet adja (előtöltéshez), a jelenet végén megáll
+    const sc = this.lines[this.anchor].c;
+    if (sc != null) return this.lines.slice(this.anchor + 1, Math.min(this.sceneEnd.get(sc), this.anchor + 60) + 1);
     const src = this.lines[this.anchor].s ?? 0, out = [];
     for (let i = this.anchor + 1; i < this.lines.length && out.length < k; i++) {
       if ((this.lines[i].s ?? 0) !== src) break;
