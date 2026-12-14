@@ -14,6 +14,10 @@ import glob
 for f in sorted(glob.glob('td_*.tsv')):
     for row in open(f, encoding='utf-8'):
         if '\t' in row: i, hu = row.rstrip('\n').split('\t', 1); put(todo[int(i)], hu, force=True)
+todo2 = json.load(open('todo2.json'))
+for f in sorted(glob.glob('te_*.tsv')):
+    for row in open(f, encoding='utf-8'):
+        if '\t' in row: i, hu = row.rstrip('\n').split('\t', 1); put(todo2[int(i)], hu)
 for row in open('frazisok.tsv', encoding='utf-8'):
     if '\t' in row: en, hu = row.rstrip('\n').split('\t', 1); put(en, hu, force=True)
 with open('forditasok.tsv', 'w', encoding='utf-8') as o:

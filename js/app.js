@@ -11,6 +11,28 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* nincs tárhely: megy nélküle */ } },
 };
 
+// [VÁLTOZÁS v5] a nagy szövegkönyv-csomag IndexedDB-be kerül (a localStorage kb. 5 MB-nál megtelik)
+const bigStore = {
+  db: null,
+  async open() {
+    if (this.db) return this.db;
+    this.db = await new Promise((res, rej) => {
+      const r = indexedDB.open('sugo', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return this.db;
+  },
+  async get(k) {
+    try { const db = await this.open(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result ?? null); q.onerror = () => res(null); }); }
+    catch { return null; }
+  },
+  async set(k, v) {
+    try { const db = await this.open(); return await new Promise(res => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(true); t.onerror = () => res(false); }); }
+    catch { return false; }
+  },
+};
+
 const cfg = Object.assign({
   src: 'sim', scene: 0, mode: 'vegyes', announce: 'first', base: 1.0, max: 1.6, dropAt: 10, nudge: 0.15,
   // settleMs: 350, minConf: 60, online: false, voiceURI: '', whiteOnly: true, claudeTr: true,   // [VÁLTOZÁS v2] régi alapérték
@@ -729,11 +751,15 @@ function bind() {
   // csomag
   $('pFile').onchange = async () => {
     const f = $('pFile').files[0]; if (!f) return;
+    setStatus('Csomag beolvasása…'); // [VÁLTOZÁS v5]
     try {
       const data = JSON.parse(await f.text());
       if (!Array.isArray(data.lines)) throw new Error('hiányzik a "lines" lista');
-      await loadPack(data); store.set('sugo.pack', data);
-      setStatus('Csomag betöltve: ' + pack.game);
+      // await loadPack(data); store.set('sugo.pack', data);   // [VÁLTOZÁS v5]
+      await loadPack(data);
+      const ok = await bigStore.set('pack', data);
+      store.set('sugo.pack', null); // a régi, kis tárolós példány ne foglalja a helyet
+      setStatus('Csomag betöltve: ' + pack.game + (ok ? '' : ' (nem sikerült elmenteni: újraindítás után újra be kell tölteni)'));
     } catch (e) { setStatus('A csomag nem olvasható: ' + e.message); }
   };
   // [VÁLTOZÁS v2] napló másolása / feliratsáv-kép letöltése a hibakereséshez
@@ -768,7 +794,7 @@ function bind() {
     if (!c) { setStatus('Nincs kép: indítsd el a kamerát vagy a videót.'); return; }
     c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'sugo-feliratsav.png'; a.click(); }, 'image/png');
   };
-  $('btnPackDemo').onclick = async () => { store.set('sugo.pack', null); await loadPack(await (await fetch('packs/demo.json')).json()); setStatus('Demócsomag aktív.'); };
+  $('btnPackDemo').onclick = async () => { store.set('sugo.pack', null); await bigStore.set('pack', null); await loadPack(await (await fetch('packs/demo.json')).json()); setStatus('Demócsomag aktív.'); };
   const collJson = () => JSON.stringify({ game: pack.game, lines: collected.map(en => ({ en, hu: '' })) }, null, 1);
   $('btnCollExport').onclick = () => {
     const a = document.createElement('a');
@@ -788,7 +814,8 @@ bind();
 engine = hasSpeech ? new WebSpeech() : new MockSpeech();
 fillVoices();
 applySrc(); applyRoi(); renderButtons();
-const savedPack = store.get('sugo.pack', null);
+// const savedPack = store.get('sugo.pack', null);   // [VÁLTOZÁS v5]
+const savedPack = (await bigStore.get('pack')) || store.get('sugo.pack', null);
 await loadPack(savedPack || await (await fetch('packs/demo.json')).json());
 window.__sugo.ready = true;
 if (params.get('auto')) start();

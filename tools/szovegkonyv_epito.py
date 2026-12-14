@@ -60,11 +60,36 @@ for f in tabs:
 for f in olds:
     for l in json.load(open(f, encoding='utf-8')).get('lines', []):
         if l.get('hu'): hu.setdefault(norm(l['en']), l['hu'])
+# [VÁLTOZÁS v5] elmosódott kitöltés: a különböző feliratok ugyanazt a mondatot kicsit másképp írják le
+# ("You're pretty mean and also crazy." / "You're pretty mean. You're also crazy."); ha egy kész
+# fordítás nagyon hasonló angol mondathoz tartozik, átveszi
+import difflib
+tok_idx = {}
+for k in hu:
+    for w in set(k.split()):
+        if len(w) > 3: tok_idx.setdefault(w, []).append(k)
+def fuzzy(k):
+    ws = [w for w in set(k.split()) if len(w) > 3]
+    if len(ws) < 2: return None
+    votes = {}
+    for w in ws:
+        for c in tok_idx.get(w, [])[:400]: votes[c] = votes.get(c, 0) + 1
+    best, bs = None, 0.0
+    for c, v in sorted(votes.items(), key=lambda x: -x[1])[:15]:
+        if v < len(ws) * 0.6: break
+        r = difflib.SequenceMatcher(None, k, c).ratio()
+        if r > bs: best, bs = c, r
+    return best if bs >= 0.9 else None
+fz_cache = {}
 lines = []
 for si, f in enumerate(subs):
     for sent, ti in sentences(f):
         l = {'en': sent, 's': si, 't': ti}
-        if norm(sent) in hu: l['hu'] = hu[norm(sent)]
+        k = norm(sent)
+        if k in hu: l['hu'] = hu[k]
+        else:
+            if k not in fz_cache: fz_cache[k] = fuzzy(k)
+            if fz_cache[k]: l['hu'] = hu[fz_cache[k]]
         lines.append(l)
 chars = {n: {'kind': k} for n, k in [
     ('Jason', 'ferfi'), ('Lucia', 'no'), ('Cal', 'ferfi'), ('Brian', 'ferfi'), ('Donnie', 'ferfi'), ('Lori', 'no'),
