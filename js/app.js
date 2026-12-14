@@ -238,6 +238,7 @@ async function translate(en, speaker) {
       // if (hs.every(Boolean)) hit = { hu: hs.map(h => h.hu).join(' '), sp: hs.find(h => h.sp)?.sp || null, en };   // [VÁLTOZÁS v3]
       if (hs.every(Boolean)) {
         for (const h of hs) if (!h.hu) h.hu = await mtCached(h.en); // fordítás nélküli csomagsor: a tiszta szöveget fordítjuk
+        for (const h of hs) if (h.hu) h.hu = pack.variant(h.en, h.hu); // [VÁLTOZÁS v4]
         if (hs.every(h => h.hu)) hit = { hu: hs.map(h => h.hu).join(' '), sp: hs.find(h => h.sp)?.sp || null, en: hs.map(h => h.en).join(' '), idx: hs.at(-1).idx, multi: true };
       }
     }
@@ -247,7 +248,8 @@ async function translate(en, speaker) {
   if (hit) {
     lastPackIdx = hit.idx ?? -1;
     prefetchAhead();
-    if (hit.hu) return { hu: hit.hu, sp: hit.sp, en: hit.en, src: 'csomag' };
+    // if (hit.hu) return { hu: hit.hu, sp: hit.sp, en: hit.en, src: 'csomag' };   // [VÁLTOZÁS v4]
+    if (hit.hu) return { hu: hit.multi ? hit.hu : pack.variant(hit.en, hit.hu), sp: hit.sp, en: hit.en, src: 'csomag' };
     // a csomagban megvan a tiszta angol sor, csak magyarul nincs: azt fordítjuk, nem a hibás OCR-szöveget
     const hu = await mtCached(hit.en);
     if (hu) return { hu, sp: hit.sp, en: hit.en, src: 'csomag+ford.' };

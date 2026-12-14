@@ -364,3 +364,12 @@ test('Pack.locate: horgony, csonka sor, sorrendfüggetlenség', async () => {
   // peek nem mozdít
   const a = p.anchor; p.locate('It is a supervised release program.', { peek: true }); assert.equal(p.anchor, a);
 });
+
+// [VÁLTOZÁS v4]
+test('Pack.variant: gyakori fordulat változatai, ismétlés nélkül', () => {
+  const p = new Pack({ phr: { 'come on': ['Gyerünk.', 'Na, gyere.', 'Gyere már.'] }, lines: [{ en: 'Come on.', hu: 'Gyerünk.' }] });
+  const seen = new Set(); let prev = null;
+  for (let i = 0; i < 30; i++) { const v = p.variant('Come on.', 'Gyerünk.'); assert.notEqual(v, prev); prev = v; seen.add(v); }
+  assert.equal(seen.size, 3);
+  assert.equal(p.variant('Get in the car.', 'Szállj be.'), 'Szállj be.');
+});

@@ -213,6 +213,8 @@ export class Pack {
     this.byToken = new Map();
     this.freq = new Map();   // [VÁLTOZÁS v3] hányszor szerepel ugyanaz a sor (a gyakori töltelék nem horgonyoz)
     this.anchor = -1;        // [VÁLTOZÁS v3] az utoljára biztosan felismert sor helye a szövegkönyvben
+    this.phr = data.phr || {}; // [VÁLTOZÁS v4] gyakori fordulatok változatai: norm(en) -> [hu, hu2, ...]
+    this.phrLast = new Map();
     this.lines.forEach((l, i) => {
       const n = norm(l.en);
       if (!n) return;
@@ -299,6 +301,18 @@ export class Pack {
     const n = norm(hit.en);
     if (!peek && n.split(' ').length >= 4 && (this.freq.get(n) || 1) <= 2) this.anchor = hit.idx;
     return { ...hit, near: false };
+  }
+
+  // [VÁLTOZÁS v4] a gyakori fordulatoknál változatot választ: nem ugyanazt kétszer egymás után,
+  // és ha egy fordulat egy jelenetben többször jön, mindig a következő változat szól
+  variant(en, hu) {
+    const alts = this.phr[norm(en)];
+    if (!alts?.length) return hu;
+    const k = norm(en), last = this.phrLast.get(k) ?? -1;
+    let i = Math.floor(Math.random() * alts.length);
+    if (i === last) i = (i + 1) % alts.length;
+    this.phrLast.set(k, i);
+    return alts[i];
   }
 
   // a horgony utáni következő sorok (előfordításhoz)

@@ -1,6 +1,8 @@
 """Súgó: YouTube (DownSub) feliratfájl(ok) -> sorrendtartó szövegkönyv-csomag.
 Használat:
-  python3 tools/szovegkonyv_epito.py kimenet.json felirat1.txt [felirat2.txt ...] [--ford regi_csomag.json ...]
+  python3 tools/szovegkonyv_epito.py kimenet.json felirat1.txt [felirat2.txt ...] [--ford regi_csomag.json ...] [--tabla forditasok.tsv ...]
+--tabla: angol<TAB>magyar | változat2 | ... soronként; a változatokat az app váltogatja (gyakori fordulatok).
+A még fordítás nélküli egyedi mondatok listája a kimenet mellé kerül: <kimenet>.hianyzo.txt
 Minden feliratfájl külön forrás (s), a sorok az eredeti sorrendben maradnak: az app ebből ismeri fel,
 melyik jelenetnél tartunk, és előre fordítja a következő sorokat. A --ford csomag(ok)ból átveszi a kész
 magyar fordításokat. A kész csomag NE kerüljön nyilvános repóba: a játék szövege a kiadóé."""
@@ -42,14 +44,22 @@ def sentences(path):
     return out
 
 args = sys.argv[1:]
-outp, subs, olds, mode = args[0], [], [], 'sub'
+outp, subs, olds, tabs, mode = args[0], [], [], [], 'sub'
 for a in args[1:]:
-    if a == '--ford': mode = 'old'; continue
-    (subs if mode == 'sub' else olds).append(a)
-hu = {}
+    if a in ('--ford', '--tabla'): mode = a; continue
+    {'sub': subs, '--ford': olds, '--tabla': tabs}[mode].append(a)
+hu, phr = {}, {}
+for f in tabs:
+    for row in open(f, encoding='utf-8'):
+        if '\t' not in row: continue
+        en, h = row.rstrip('\n').split('\t', 1)
+        alts = [x.strip() for x in h.split('|') if x.strip() and x.strip() != '-']
+        if not alts: continue
+        hu[norm(en)] = alts[0]
+        if len(alts) > 1: phr[norm(en)] = alts
 for f in olds:
     for l in json.load(open(f, encoding='utf-8')).get('lines', []):
-        if l.get('hu'): hu[norm(l['en'])] = l['hu']
+        if l.get('hu'): hu.setdefault(norm(l['en']), l['hu'])
 lines = []
 for si, f in enumerate(subs):
     for sent, ti in sentences(f):
@@ -67,6 +77,8 @@ for n, (pi, ra) in {'Jason': (0.8, 1.0), 'Lucia': (1.3, 1.0), 'Cal': (0.97, 1.1)
                     'Andrew': (0.92, 1.0), 'Joey': (0.72, 1.0), 'Arnold': (0.85, 1.1), 'Todd': (0.78, 1.0)}.items():
     chars[n]['pitch'] = pi; chars[n]['rate'] = ra
 json.dump({'game': 'GTA 6 szövegkönyv (magán)', 'note': 'Magánhasználatra. Nem kerülhet nyilvános helyre.',
-           'sources': len(subs), 'characters': chars, 'lines': lines},
+           'sources': len(subs), 'characters': chars, 'phr': phr, 'lines': lines},
           open(outp, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
-print(len(lines), 'sor,', sum(1 for l in lines if 'hu' in l), 'kész fordítással,', len(subs), 'forrásból')
+miss = list(dict.fromkeys(l['en'] for l in lines if 'hu' not in l))
+open(outp.rsplit('.', 1)[0] + '.hianyzo.txt', 'w', encoding='utf-8').write('\n'.join(miss))
+print(len(lines), 'sor,', sum(1 for l in lines if 'hu' in l), 'kész fordítással,', len(miss), 'egyedi hiányzó,', len(phr), 'változatos fordulat,', len(subs), 'forrásból')
