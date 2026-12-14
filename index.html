@@ -143,8 +143,13 @@ h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
     <label><span>OCR minimális bizonyosság (0–100)</span><input type="number" id="sConf" min="0" max="95" step="5"></label>
     <label><span>Fehér feliratra szűrés<small>Csak a fehér betűket hagyja meg a képből. Kapcsold ki, ha a játék felirata színes.</small></span><input type="checkbox" id="sWhite"></label>
     <label><span>Magyar hang</span><select id="sVoice"></select></label>
+    <!-- [VÁLTOZÁS v3] csak akkor látszik, ha a telefon több magyar hangot kínál -->
+    <label class="hidden"><span>Női szereplők hangja</span><select id="sVoiceF"></select></label>
+    <label class="hidden"><span>Férfi szereplők hangja</span><select id="sVoiceM"></select></label>
     <label id="rowClaudeTr" class="hidden"><span>Claude fordítja az ismeretlen sorokat<small>Csak ebben a Claude-on belüli nézetben. A saját Claude-keretedből megy; az első használatkor engedélyt kér.</small></span><input type="checkbox" id="sClaudeTr"></label>
     <label><span>Online tartalék fordító<small>Az ismeretlen sorokat a MyMemory nyilvános fordítónak küldi el. Kikapcsolva csak a csomag sorai szólalnak meg.</small></span><input type="checkbox" id="sOnline"></label>
+    <!-- [VÁLTOZÁS v3] -->
+    <label><span>E-mail az online fordítóhoz<small>Nem kötelező. E-mail nélkül a MyMemory napi kb. 5000 karaktert fordít (nagyjából 100 sor), e-maillel kb. tízszer ennyit. A cím csak a fordítónak megy el.</small></span><input type="email" id="sMmEmail" placeholder="nev@pelda.hu" autocomplete="email"></label>
     <button id="btnTestVoice">Hangpróba</button>
     <p class="note hidden warn" id="voiceWarn"></p>
   </div>

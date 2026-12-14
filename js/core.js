@@ -211,9 +211,12 @@ export class Pack {
     this.characters = data.characters || {};
     this.exact = new Map();
     this.byToken = new Map();
+    this.freq = new Map();   // [VÁLTOZÁS v3] hányszor szerepel ugyanaz a sor (a gyakori töltelék nem horgonyoz)
+    this.anchor = -1;        // [VÁLTOZÁS v3] az utoljára biztosan felismert sor helye a szövegkönyvben
     this.lines.forEach((l, i) => {
       const n = norm(l.en);
       if (!n) return;
+      this.freq.set(n, (this.freq.get(n) || 0) + 1);
       if (!this.exact.has(n)) this.exact.set(n, i);
       for (const tok of new Set(n.split(' ').filter(w => w.length > 3))) {
         if (!this.byToken.has(tok)) this.byToken.set(tok, []);
@@ -237,7 +240,7 @@ export class Pack {
     if (!n) return null;
     if (this.exact.has(n)) {
       const l = this.lines[this.exact.get(n)];
-      return { hu: l.hu, sp: l.sp || null, en: l.en, score: 1 };
+      return { hu: l.hu, sp: l.sp || null, en: l.en, score: 1, idx: this.exact.get(n) }; // [VÁLTOZÁS v3] + idx
     }
     const votes = new Map();
     for (const tok of new Set(n.split(' ').filter(w => w.length > 3))) {
@@ -248,11 +251,87 @@ export class Pack {
     for (const [i] of cands) {
       const s = similarity(en, this.lines[i].en);
       if (s >= minScore && (!best || s > best.score)) {
-        best = { hu: this.lines[i].hu, sp: this.lines[i].sp || null, en: this.lines[i].en, score: s };
+        best = { hu: this.lines[i].hu, sp: this.lines[i].sp || null, en: this.lines[i].en, score: s, idx: i }; // [VÁLTOZÁS v3] + idx
       }
     }
     return best;
   }
+
+  // ---------- [VÁLTOZÁS v3] szövegkönyv-horgony ----------
+  // A felismert (akár csonka) sort előbb az utolsó találat környékén keresi, engedékenyen;
+  // ha ott nincs, az egész csomagban, szigorúan. Így a jelenet sorrendje segít, de nem kötelező:
+  // bármelyik jelenet bármikor jöhet, az első biztos sora áthelyezi a horgonyt.
+  // { hu, sp, en, score, idx, near } vagy null. peek: nem mozdítja a horgonyt.
+  locate(en, { peek = false, back = 2, ahead = 25, nearMin = 0.6 } = {}) {
+    if (!norm(en)) return null;
+    let best = null;
+    if (this.anchor >= 0) {
+      const src = this.lines[this.anchor].s ?? 0;
+      const lo = Math.max(0, this.anchor - back), hi = Math.min(this.lines.length - 1, this.anchor + ahead);
+      for (let i = lo; i <= hi; i++) {
+        const l = this.lines[i];
+        if ((l.s ?? 0) !== src) continue;
+        let sc = lineScore(en, l.en);
+        if (sc < nearMin) continue;
+        // a közvetlenül következő sor a legvalószínűbb; visszafelé és messze előre kicsit kevésbé
+        sc -= i < this.anchor ? 0.06 : i === this.anchor ? 0.03 : Math.max(0, i - this.anchor - 1) * 0.004;
+        if (!best || sc > best.score) best = { i, score: sc };
+      }
+    }
+    if (best) {
+      const l = this.lines[best.i];
+      if (!peek) this.anchor = best.i;
+      return { hu: l.hu, sp: l.sp || null, en: l.en, score: best.score, idx: best.i, near: true };
+    }
+    // globális keresés: pontos / elmosódott, aztán csonka sor (a felirat fele) tartalmazás alapján
+    let hit = this.find(en);
+    if (!hit) {
+      const n = norm(stripSwears(en)), votes = new Map();
+      const ts = [...new Set(n.split(' ').filter(w => w.length > 3))];
+      for (const tok of ts) for (const i of this.byToken.get(tok) || []) votes.set(i, (votes.get(i) || 0) + 1);
+      for (const [i] of [...votes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20)) {
+        const sc = lineScore(en, this.lines[i].en);
+        if (sc >= 0.82 && (!hit || sc > hit.score)) hit = { hu: this.lines[i].hu, sp: this.lines[i].sp || null, en: this.lines[i].en, score: sc, idx: i };
+      }
+    }
+    if (!hit) return null;
+    // csak jellegzetes sor helyezi át a horgonyt: elég hosszú és nem ismétlődik sokszor
+    const n = norm(hit.en);
+    if (!peek && n.split(' ').length >= 4 && (this.freq.get(n) || 1) <= 2) this.anchor = hit.idx;
+    return { ...hit, near: false };
+  }
+
+  // a horgony utáni következő sorok (előfordításhoz)
+  upcoming(k = 4) {
+    if (this.anchor < 0) return [];
+    const src = this.lines[this.anchor].s ?? 0, out = [];
+    for (let i = this.anchor + 1; i < this.lines.length && out.length < k; i++) {
+      if ((this.lines[i].s ?? 0) !== src) break;
+      out.push(this.lines[i]);
+    }
+    return out;
+  }
+}
+
+// [VÁLTOZÁS v3] a rövidebb szöveg szavainak mekkora része van meg a hosszabban (0..1)
+const wordsOf = s => norm(stripSwears(s)).split(' ').filter(w => w.length > 1);
+export function containment(a, b) {
+  const A = new Set(wordsOf(a)), B = new Set(wordsOf(b));
+  if (!A.size || !B.size) return 0;
+  const [S, L] = A.size <= B.size ? [A, B] : [B, A];
+  let hit = 0;
+  for (const w of S) if (L.has(w)) hit++;
+  return hit / S.size;
+}
+// teljes hasonlóság, vagy: az OCR a csomagsor egy darabja (a játék kettévágta a mondatot)
+export function lineScore(ocr, line) {
+  const s = similarity(stripSwears(ocr), stripSwears(line));
+  const a = wordsOf(ocr).length, b = wordsOf(line).length;
+  if (a >= 3 && a <= b * 1.15 && a >= b * 0.3) {
+    const c = containment(ocr, line) * (a >= 4 ? 0.92 : 0.85);
+    return Math.max(s, c);
+  }
+  return s;
 }
 
 // ---------- hangkiosztás ----------
@@ -495,7 +574,7 @@ export class Player {
           this.rate = rateFor(lag ? lag + estDur(chunk, 1) : 0, this.cfg, this.rate);
           this.hooks.onRate?.(this.rate, lag);
           this._speaking = true;
-          await this.engine.speak(chunk, { pitch: u.pitch, rate: +(this.rate * (u.rate || 1)).toFixed(2) });
+          await this.engine.speak(chunk, { pitch: u.pitch, rate: +(this.rate * (u.rate || 1)).toFixed(2), voiceURI: u.voiceURI }); // [VÁLTOZÁS v3] + voiceURI
           this._speaking = false;
           if (this._pausedMid) { // szünet vágta el: ezt a mondatot folytatáskor újra elmondjuk
             this._pausedMid = false;

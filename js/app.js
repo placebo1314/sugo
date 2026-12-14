@@ -30,11 +30,13 @@ class WebSpeech {
     this.voice = this.voices.find(v => v.voiceURI === cfg.voiceURI) || this.voices[0] || null;
     fillVoices();
   }
-  speak(text, { pitch = 1, rate = 1 } = {}) {
+  speak(text, { pitch = 1, rate = 1, voiceURI = '' } = {}) { // [VÁLTOZÁS v3] + voiceURI
     return new Promise(res => {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'hu-HU';
-      if (this.voice) u.voice = this.voice;
+      // if (this.voice) u.voice = this.voice;   // [VÁLTOZÁS v3]
+      const vv = (voiceURI && this.voices.find(v => v.voiceURI === voiceURI)) || this.voice;
+      if (vv) u.voice = vv;
       u.pitch = Math.max(0.1, Math.min(2, pitch));
       u.rate = Math.max(0.5, Math.min(3, rate));
       let done = false;
@@ -44,7 +46,7 @@ class WebSpeech {
       u.onend = fin; u.onerror = fin;
       u.onboundary = e => { if (e.name === 'word' || !e.name) { this._pos = e.charIndex; this._gotBoundary = true; } };
       this._u = u; // különben a szemétgyűjtő elviheti, és nem jön onend
-      this._cur = { text, pitch, rate, fin, guardClear: () => clearTimeout(guard) };
+      this._cur = { text, pitch, rate, fin, vv, guardClear: () => clearTimeout(guard) }; // [VÁLTOZÁS v3] + vv
       this._pos = 0;
       speechSynthesis.speak(u);
     });
@@ -58,7 +60,7 @@ class WebSpeech {
     const rest = c.text.slice(this._pos).trim();
     if (rest.length < 18 || Math.abs(rate - c.rate) < 0.05) return;
     const u = new SpeechSynthesisUtterance(rest);
-    u.lang = 'hu-HU'; if (this.voice) u.voice = this.voice;
+    u.lang = 'hu-HU'; if (c.vv || this.voice) u.voice = c.vv || this.voice; // [VÁLTOZÁS v3] a szereplő saját hangja marad
     u.pitch = Math.max(0.1, Math.min(2, c.pitch)); u.rate = Math.max(0.5, Math.min(3, rate));
     const old = this._u; old.onend = old.onerror = null; c.guardClear();
     const guard = setTimeout(c.fin, estDur(rest, rate) * 2500 + 4000);
@@ -163,16 +165,21 @@ async function browserTranslate(en) {
     return browserTr ? await within(browserTr.translate(en), 3000) : null;
   } catch { return null; }
 }
+let mmQuotaHit = 0; // [VÁLTOZÁS v3]
 async function onlineTranslate(en) {
   if (!cfg.online) return null;
   try {
     const ac = new AbortController();
     const to = setTimeout(() => ac.abort(), 4000);
-    const r = await fetch('https://api.mymemory.translated.net/get?langpair=en|hu&q=' + encodeURIComponent(en.slice(0, 450)), { signal: ac.signal });
+    // const r = await fetch('https://api.mymemory.translated.net/get?langpair=en|hu&q=' + encodeURIComponent(en.slice(0, 450)), { signal: ac.signal });   // [VÁLTOZÁS v3]
+    const de = /^\S+@\S+\.\S+$/.test(cfg.mmEmail || '') ? '&de=' + encodeURIComponent(cfg.mmEmail) : ''; // e-maillel a napi keret kb. tízszeres
+    const r = await fetch('https://api.mymemory.translated.net/get?langpair=en|hu&q=' + encodeURIComponent(en.slice(0, 450)) + de, { signal: ac.signal });
     clearTimeout(to);
     const j = await r.json();
     const t = j?.responseData?.translatedText;
     if (j?.responseStatus === 200 && t && !/MYMEMORY WARNING/i.test(t)) return t;
+    // [VÁLTOZÁS v3] ha elfogyott a napi ingyenes keret, ne némán hallgasson
+    if (j?.responseStatus === 429 || /MYMEMORY WARNING|QUOTA|LIMIT/i.test(t || j?.responseDetails || '')) { mmQuotaHit = Date.now(); setStatus('Az online fordító napi kerete elfogyott. Beállítások: adj meg e-mail-címet a nagyobb kerethez.'); }
   } catch { /* nincs net vagy időtúllépés */ }
   return null;
 }
@@ -198,18 +205,53 @@ async function claudeTranslate(en, speaker) {
     return null;
   }
 }
+// [VÁLTOZÁS v3] gépi fordítás gyorsítótárral (csomagsorok tiszta szövegéhez és előfordításhoz)
+let lastPackIdx = -1, prefetching = false;
+async function mtCached(en) {
+  const k = norm(en);
+  if (!k) return null;
+  if (tcache[k]) return tcache[k];
+  let hu = await claudeTranslate(en, null);
+  if (!hu) hu = await browserTranslate(en);
+  if (!hu) hu = await onlineTranslate(en);
+  if (hu) { tcache[k] = hu; store.set('sugo.tcache', tcache); }
+  return hu;
+}
+// a jelenet következő sorait előre lefordítja, hogy mire a képernyőre kerülnek, azonnal szóljanak
+async function prefetchAhead() {
+  if (prefetching) return;
+  prefetching = true;
+  try {
+    for (const l of pack.upcoming(cfg.ahead ?? 4)) if (!l.hu && !tcache[norm(l.en)]) await mtCached(l.en);
+  } finally { prefetching = false; }
+}
 async function translate(en, speaker) {
   // const hit = pack.find(en);   // [VÁLTOZÁS v2]
-  let hit = pack.find(en);
+  // let hit = pack.find(en);     // [VÁLTOZÁS v3] horgonyos keresés: a jelenet környékén engedékenyebb
+  let hit = pack.locate(en);
   // [VÁLTOZÁS v2] több mondatos feliratnál mondatonként is keres; csak akkor csomag, ha minden mondata megvan
   if (!hit) {
     const parts = en.split(/(?<=[.?!])\s+/).filter(p => norm(p));
     if (parts.length > 1) {
-      const hs = parts.map(p => pack.find(p));
-      if (hs.every(Boolean)) hit = { hu: hs.map(h => h.hu).join(' '), sp: hs.find(h => h.sp)?.sp || null, en };
+      // const hs = parts.map(p => pack.find(p));   // [VÁLTOZÁS v3]
+      const hs = parts.map(p => pack.locate(p));
+      // if (hs.every(Boolean)) hit = { hu: hs.map(h => h.hu).join(' '), sp: hs.find(h => h.sp)?.sp || null, en };   // [VÁLTOZÁS v3]
+      if (hs.every(Boolean)) {
+        for (const h of hs) if (!h.hu) h.hu = await mtCached(h.en); // fordítás nélküli csomagsor: a tiszta szöveget fordítjuk
+        if (hs.every(h => h.hu)) hit = { hu: hs.map(h => h.hu).join(' '), sp: hs.find(h => h.sp)?.sp || null, en: hs.map(h => h.en).join(' '), idx: hs.at(-1).idx, multi: true };
+      }
     }
   }
-  if (hit) return { hu: hit.hu, sp: hit.sp, en: hit.en, src: 'csomag' };
+  // [VÁLTOZÁS v3] ugyanaz a csomagsor kétszer egymás után (a játék kettévágta a mondatot): nem mondjuk el újra
+  if (hit && !hit.multi && hit.idx != null && hit.idx === lastPackIdx && hit.near) return { skip: true };
+  if (hit) {
+    lastPackIdx = hit.idx ?? -1;
+    prefetchAhead();
+    if (hit.hu) return { hu: hit.hu, sp: hit.sp, en: hit.en, src: 'csomag' };
+    // a csomagban megvan a tiszta angol sor, csak magyarul nincs: azt fordítjuk, nem a hibás OCR-szöveget
+    const hu = await mtCached(hit.en);
+    if (hu) return { hu, sp: hit.sp, en: hit.en, src: 'csomag+ford.' };
+  }
   const k = norm(en);
   if (tcache[k]) return { hu: tcache[k], src: 'tár' };
   const viaClaude = await claudeTranslate(en, speaker);
@@ -226,6 +268,7 @@ async function handleLine(ev) {
   if (!text) return;
   if (!speaker && ev.cont) speaker = lastSpeaker;
   const tr = await translate(text, speaker);
+  if (tr?.skip) return; // [VÁLTOZÁS v3] ugyanannak a mondatnak a második fele
   if (!speaker && tr?.sp && !ev.cont) speaker = tr.sp;
   lastSpeaker = speaker;
   if (tr) { recentPairs.push({ sp: speaker, en: text, hu: tr.hu }); if (recentPairs.length > 8) recentPairs.shift(); }
@@ -239,6 +282,7 @@ async function handleLine(ev) {
   store.set(voiceKey(), voices.map);
   const u = {
     key: v.key, name: v.name, pitch: v.pitch, rate: v.rate, en: tr.en || text, hu: tr.hu, src: tr.src,
+    voiceURI: v.kind === 'no' ? cfg.voiceF : v.kind === 'ferfi' ? cfg.voiceM : '', // [VÁLTOZÁS v3]
     cont: !!ev.cont, crowd: !!speaker && crowdParts(speaker).num != null,
   };
   log.push(u);
@@ -457,8 +501,9 @@ async function start() {
     if (t) { engine = new ClaudeSpeech(t); $('voiceWarn').textContent = 'Ebben a nézetben a Claude felolvasója szól (négy hang). A végleges, telefonos magyar hangok a böngészős változatban hallhatók.'; $('voiceWarn').classList.remove('hidden'); }
   }
   if (sampler && cfg.claudeTr && cfg.src !== 'sim') claudeWarm();
-  stab = new Stabilizer({ settleMs: cfg.settleMs, known: t => pack.find(parseSpeaker(t).text)?.hu || null });
+  stab = new Stabilizer({ settleMs: cfg.settleMs, known: t => { const h = pack.locate(parseSpeaker(t).text, { peek: true, nearMin: 0.82 }); return h ? (h.hu || tcache[norm(h.en)] || null) : null; } /* [VÁLTOZÁS v3] régen: pack.find(...)?.hu */ });
   lastSpeaker = null;
+  pack.anchor = -1; lastPackIdx = -1; // [VÁLTOZÁS v3]
   makePlayer();
   running = true;
   renderButtons();
@@ -530,8 +575,16 @@ function renderChars() {
     const nm = document.createElement('b'); nm.textContent = c.name;
     const kind = document.createElement('span'); kind.className = 'tag'; kind.textContent = c.kind === 'no' ? 'női' : 'férfi';
     nm.append(kind);
+    // [VÁLTOZÁS v3] a címkére koppintva férfi <-> női; új, a többiektől elütő hangmagasságot kap
+    kind.style.cursor = 'pointer'; kind.title = 'Koppints a váltáshoz';
+    kind.onclick = () => {
+      c.kind = c.kind === 'no' ? 'ferfi' : 'no';
+      c.pitch = +voices._pick(c.kind, k).toFixed(2); c.locked = true;
+      store.set(voiceKey(), voices.map); box.dataset.sig = '-'; renderChars();
+    };
     const play = document.createElement('button'); play.textContent = 'Próba';
-    play.onclick = () => engine.speak(c.name + ' vagyok, így fogok beszélni.', { pitch: c.pitch, rate: cfg.base * c.rate });
+    // play.onclick = () => engine.speak(c.name + ' vagyok, így fogok beszélni.', { pitch: c.pitch, rate: cfg.base * c.rate });   // [VÁLTOZÁS v3]
+    play.onclick = () => engine.speak(c.name + ' vagyok, így fogok beszélni.', { pitch: c.pitch, rate: cfg.base * c.rate, voiceURI: c.kind === 'no' ? cfg.voiceF : cfg.voiceM });
     h.append(nm, play); el.append(h);
     for (const [prop, label, min, max] of [['pitch', 'Hangmagasság', 0.3, 1.9], ['rate', 'Saját tempó', 0.8, 1.2]]) {
       const l = document.createElement('label');
@@ -544,7 +597,9 @@ function renderChars() {
   }
 }
 function renderPack() {
-  $('packInfo').textContent = `Aktív csomag: ${pack.game} · ${pack.lines.length} előre lefordított sor. A csomagban lévő sorok fordítás nélkül, azonnal szólnak.`;
+  // $('packInfo').textContent = `Aktív csomag: ${pack.game} · ${pack.lines.length} előre lefordított sor. A csomagban lévő sorok fordítás nélkül, azonnal szólnak.`;   // [VÁLTOZÁS v3]
+  const withHu = pack.lines.filter(l => l.hu).length;
+  $('packInfo').textContent = `Aktív csomag: ${pack.game} · ${pack.lines.length} sor a szövegkönyvben, ebből ${withHu} előre lefordítva. A többit a jelenet felismerése után előre fordítja.`;
   $('collInfo').textContent = `Gyűjtött ismeretlen sorok: ${collected.length}. Ezekhez nem volt fordítás; letöltve lefordíthatók, és visszatölthetők csomagként.`;
 }
 function fillVoices() {
@@ -563,6 +618,15 @@ function fillVoices() {
   warn.classList.add('hidden');
   for (const v of engine.voices) sel.append(new Option(v.name, v.voiceURI));
   sel.value = engine.voice?.voiceURI || '';
+  // [VÁLTOZÁS v3]
+  const multi = (engine.voices?.length || 0) > 1;
+  for (const [id, key] of [['sVoiceF', 'voiceF'], ['sVoiceM', 'voiceM']]) {
+    const el = $(id); if (!el) continue;
+    el.closest('label').classList.toggle('hidden', !multi);
+    el.textContent = ''; el.append(new Option('(az alap magyar hang)', ''));
+    for (const v of engine.voices || []) el.append(new Option(v.name, v.voiceURI));
+    el.value = cfg[key] || '';
+  }
 }
 function applyRoi() {
   const r = cfg.roi, el = $('roi');
@@ -625,7 +689,11 @@ function bind() {
   $('sClaudeTr').onchange = () => { cfg.claudeTr = $('sClaudeTr').checked; saveCfg(); };
   $('sOnline').checked = cfg.online;
   $('sOnline').onchange = () => { cfg.online = $('sOnline').checked; saveCfg(); };
+  $('sMmEmail').value = cfg.mmEmail || ''; // [VÁLTOZÁS v3]
+  $('sMmEmail').onchange = () => { cfg.mmEmail = $('sMmEmail').value.trim(); saveCfg(); };
   $('sVoice').onchange = () => { cfg.voiceURI = $('sVoice').value; saveCfg(); engine.refresh(); };
+  // [VÁLTOZÁS v3] ha a telefon több magyar hangot ad, a női és a férfi szereplők külön hangot kaphatnak
+  for (const [id, key] of [['sVoiceF', 'voiceF'], ['sVoiceM', 'voiceM']]) $(id).onchange = () => { cfg[key] = $(id).value; saveCfg(); };
   $('btnTestVoice').onclick = () => engine.speak('Ez a Súgó magyar hangja. Ha ezt érted, minden rendben.', { rate: cfg.base });
   $('sFile').onchange = () => {
     const f = $('sFile').files[0]; if (!f) return;
@@ -674,8 +742,9 @@ function bind() {
       `Eszköz: ${navigator.userAgent}`,
       `Kijelző: ${screen.width}x${screen.height}, kamera: ${$('video')?.videoWidth || '-'}x${$('video')?.videoHeight || '-'}`,
       `Csomag: ${pack.game} (${pack.lines.length} sor), magyar hang: ${engine?.voice?.name || engine?.voices?.length || '-'}`,
-      `Beállítás: ${JSON.stringify({ ...cfg, roi: undefined })}`,
+      `Beállítás: ${JSON.stringify({ ...cfg, roi: undefined, mmEmail: cfg.mmEmail ? '(megadva)' : '' })}`,
       `ROI: ${JSON.stringify(cfg.roi)}`,
+      `Csomag-horgony: ${pack.anchor}, online keret elfogyott: ${mmQuotaHit ? new Date(mmQuotaHit).toLocaleTimeString() : 'nem'}`,
       `OCR idő (ms): ${ms.length ? `min ${ms[0]}, medián ${ms[ms.length >> 1]}, max ${ms[ms.length - 1]}, minták ${ms.length}` : 'nincs adat'}`,
       '', '--- Felolvasott / talált sorok ---',
       ...log.slice(-120).map(u => `[${u.state}${u.src ? '|' + u.src : ''}] ${u.name}: ${u.en}${u.hu ? '  =>  ' + u.hu : ''}`),

@@ -332,3 +332,35 @@ test('Pack: káromkodás nélküli csomagsor megtalálja a kiírt feliratot', as
   assert.equal(p.find('Get the fucking money.')?.hu, 'Hozd a pénzt.');
   assert.equal(p.find('Where is the boat?'), null);
 });
+
+// [VÁLTOZÁS v3]
+test('Pack.locate: horgony, csonka sor, sorrendfüggetlenség', async () => {
+  const { lineScore, containment } = await import('../js/core.js');
+  const L = t => ({ en: t, hu: 'HU:' + t });
+  const p = new Pack({ lines: [
+    L("What are you doing with my mother's car?"), L('Come on.'), L("It's actually not my car."), L('I actually stole it.'),
+    L('Thought you said this was your mom\'s car.'), L('Come on.'), L('I stole it from my mother.'),
+    L('Do you mind if I call you Lucia or is there another name you prefer?'), L('Come on.'), L('It is a supervised release program.'),
+    L('Home detention, electronic monitoring.'), L('You could be eligible for the trial.'),
+  ] });
+  assert.ok(containment('call you Lucia or is there another', 'Do you mind if I call you Lucia or is there another name you prefer?') === 1);
+  assert.ok(lineScore('Do you mind if I call you Lucia or is', 'Do you mind if I call you Lucia or is there another name you prefer?') > 0.8);
+  // a töltelék ("Come on.") nem horgonyoz
+  assert.equal(p.locate('Come on.').idx, 1);
+  assert.equal(p.anchor, -1);
+  // egy későbbi jelenet jellegzetes sora áthelyezi a horgonyt (a sorrend nem kötött)
+  assert.equal(p.locate('It is a supervised release program.').idx, 9);
+  assert.equal(p.anchor, 9);
+  // a jelenetben a gyenge OCR is elég
+  assert.equal(p.locate('Hame detentian, electronlc manitoring').idx, 10);
+  assert.equal(p.locate('You could be eligible').idx, 11);
+  // visszaugrás a játék elejére: megint megtalálja, és ott a "Come on." már a helyi példány
+  assert.equal(p.locate("It's actually not my fucking car.").idx, 2);
+  assert.equal(p.locate('I actually stole it.').idx, 3);
+  assert.equal(p.locate('Come on.').idx, 5);
+  assert.deepEqual(p.upcoming(2).map(l => l.en), ['I stole it from my mother.', 'Do you mind if I call you Lucia or is there another name you prefer?']);
+  // ami nincs a csomagban, az nincs
+  assert.equal(p.locate('Where did you park the helicopter yesterday?'), null);
+  // peek nem mozdít
+  const a = p.anchor; p.locate('It is a supervised release program.', { peek: true }); assert.equal(p.anchor, a);
+});
