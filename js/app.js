@@ -1,6 +1,6 @@
 // Súgó — böngészős demó. Kamera/videó/szimulátor → OCR → stabilizáló → szerep → fordítás → hang.
 import {
-  norm, cleanOcr, parseSpeaker, crowdParts, Stabilizer, Pack, VoiceAllocator, Player, estDur, swearLine, // [VÁLTOZÁS v6] + swearLine
+  norm, cleanOcr, parseSpeaker, crowdParts, Stabilizer, Pack, VoiceAllocator, Player, estDur, swearLine, normName, // [VÁLTOZÁS v6] + swearLine, [VÁLTOZÁS v10] + normName
 } from './core.js';
 
 const $ = id => document.getElementById(id);
@@ -141,7 +141,9 @@ class ClipSpeech {
   }
   static key(text, kind) { return (kind === 'no' ? 'f' : 'm') + '|' + text.trim(); }
   speak(text, opts = {}) {
-    const e = this.index?.get(ClipSpeech.key(text, opts.kind));
+    // const e = this.index?.get(ClipSpeech.key(text, opts.kind));   // [VÁLTOZÁS v10]
+    // [VÁLTOZÁS v10] előbb a szereplő saját hangreceptje (vid), ha ahhoz nincs felvétel, a nő/férfi alaphang
+    const e = (opts.vid && this.index?.get(opts.vid + '|' + text.trim())) || this.index?.get(ClipSpeech.key(text, opts.kind));
     if (!e) { if (this.index) this.misses++; return this.inner.speak(text, opts); }
     this.hits++;
     return new Promise(res => {
@@ -361,6 +363,9 @@ async function handleLine(ev) {
   // jelölése (g), folytatásnál az előző; alapból férfi.
   u.kind = (v.kind === 'no' || v.kind === 'ferfi') ? v.kind : tr.g === 'f' ? 'no' : (ev.cont && lastKind) ? lastKind : 'ferfi';
   lastKind = u.kind;
+  // [VÁLTOZÁS v10] hangrecept: a képernyőről kiolvasott név szerint, ha az nincs a szereposztásban, a szövegkönyv beszélője szerint
+  u.vid = pack.cast[normName(speaker || '')] || pack.cast[normName(tr.sp || '')] || null;
+  if (u.vid === 'f') u.kind = 'no'; else if (u.vid === 'm') u.kind = 'ferfi';
   log.push(u);
   if (log.length > 200) log.shift();
   player.add(u);

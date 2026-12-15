@@ -13,6 +13,13 @@ for tag in 'mf':
         if not os.path.exists(f): miss += 1; continue
         b = open(f, 'rb').read()
         clips[tag + '|' + text] = [off, len(b)]; blobs.append(b); off += len(b)
+# [v10] hangrecept-klipek: 4. paraméter = [[recept, darab], ...]; fájlnév: <recept>_<sha1>.ogg
+if len(sys.argv) > 4:
+    for r, text in json.load(open(sys.argv[4], encoding='utf-8')):
+        f = os.path.join(d, r + '_' + hashlib.sha1(text.encode()).hexdigest() + '.ogg')
+        if not os.path.exists(f): miss += 1; continue
+        b = open(f, 'rb').read()
+        clips[r + '|' + text] = [off, len(b)]; blobs.append(b); off += len(b)
 head = json.dumps({'v': 1, 'voices': {'m': 'Imre', 'f': 'Anna'}, 'clips': clips}, ensure_ascii=False, separators=(',', ':')).encode()
 with open(out, 'wb') as o:
     o.write(b'SGH1' + struct.pack('>I', len(head)) + head)

@@ -268,6 +268,8 @@ export class Pack {
     this.byToken = new Map();
     this.freq = new Map();   // [VÁLTOZÁS v3] hányszor szerepel ugyanaz a sor (a gyakori töltelék nem horgonyoz)
     this.anchor = -1;        // [VÁLTOZÁS v3] az utoljára biztosan felismert sor helye a szövegkönyvben
+    this.cast = {}; // [VÁLTOZÁS v10] szereposztás: szereplő neve -> hangrecept azonosítója
+    for (const [k, v] of Object.entries(data.cast || {})) this.cast[normName(k)] = v;
     this.phr = data.phr || {}; // [VÁLTOZÁS v4] gyakori fordulatok változatai: norm(en) -> [hu, hu2, ...]
     this.phrLast = new Map();
     // [VÁLTOZÁS v6] jelenetek (format 2): c = jelenet-azonosító, a jelenet sorai egymás után állnak
@@ -695,7 +697,7 @@ export class Player {
           this.rate = rateFor(lag ? lag + estDur(chunk, 1) : 0, this.cfg, this.rate);
           this.hooks.onRate?.(this.rate, lag);
           this._speaking = true;
-          await this.engine.speak(chunk, { pitch: u.pitch, rate: +(this.rate * (u.rate || 1)).toFixed(2), voiceURI: u.voiceURI, kind: u.kind }); // [VÁLTOZÁS v3] + voiceURI, [VÁLTOZÁS v8] + kind
+          await this.engine.speak(chunk, { pitch: u.pitch, rate: +(this.rate * (u.rate || 1)).toFixed(2), voiceURI: u.voiceURI, kind: u.kind, vid: u.vid }); // [VÁLTOZÁS v10] + vid (hangrecept) // [VÁLTOZÁS v3] + voiceURI, [VÁLTOZÁS v8] + kind
           this._speaking = false;
           if (this._pausedMid) { // szünet vágta el: ezt a mondatot folytatáskor újra elmondjuk
             this._pausedMid = false;
