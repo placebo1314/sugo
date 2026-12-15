@@ -6,6 +6,9 @@
 <title>Súgó — feliratfelolvasó demó</title>
 <meta name="claude:search" content="Súgó: telefonos feliratfelolvasó demó. A kamera vagy a beépített szimulátor angol játékfeliratot olvas, az oldal magyarul felolvassa, szereplőnként állandó hanggal, tempókezeléssel és közbeszólással. Sötét, egyoszlopos mobil felület naplóval, szereplőlistával és beállításokkal.">
 <meta name="theme-color" content="#101418">
+<!-- [VÁLTOZÁS v9] telepíthető app (kezdőképernyőre tehető, net nélkül is indul) -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M8 12h3l5-4v16l-5-4H8z' fill='%23f2b84b'/%3E%3Cpath d='M20 11c2 2 2 8 0 10M23 8c4 4 4 12 0 16' stroke='%23f2b84b' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 :root{--bg:#101418;--panel:#1a2027;--line:#2b343e;--text:#e8edf2;--dim:#93a1b0;--acc:#f2b84b;--acc2:#5cc8a8;--bad:#e2725b;color-scheme:dark}
@@ -168,6 +171,9 @@ h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
     <p class="note" id="clipInfo"></p>
     <label><span>Hangcsomag betöltése<small>sugo-hang.bin: a lefordított sorok felvett magyar hangon (női és férfi). Ami nincs benne, azt a telefon hangja mondja.</small></span><input type="file" id="hFile" accept=".bin,application/octet-stream"></label>
     <button id="btnClipOff">Hangcsomag eltávolítása</button>
+    <!-- [VÁLTOZÁS v9] telepítés -->
+    <button id="btnInstall" class="hidden">Telepítés a telefonra (ikon a kezdőképernyőn)</button>
+    <p class="note" id="installInfo"></p>
     <p class="note" id="collInfo"></p>
     <button id="btnCollExport">Gyűjtött ismeretlen sorok letöltése</button>
     <button id="btnCollCopy">Gyűjtött sorok másolása</button>

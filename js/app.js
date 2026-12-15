@@ -862,6 +862,9 @@ function bind() {
       renderPack();
     } catch (e) { setStatus('Hangcsomag hiba: ' + e.message); }
   };
+  $('btnInstall').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('btnInstall').classList.add('hidden'); }; // [VÁLTOZÁS v9]
+  if (matchMedia('(display-mode: standalone)').matches) $('installInfo').textContent = 'Telepített appként fut.';
+  else $('installInfo').textContent = 'Telepítés: Chrome menü (⋮) → „Hozzáadás a kezdőképernyőhöz” / „Alkalmazás telepítése”.';
   $('btnClipOff').onclick = async () => { engine.unload?.(); await bigStore.set('hang', null); setStatus('Hangcsomag eltávolítva, a telefon hangja szól.'); renderPack(); };
   // [VÁLTOZÁS v8] Előfordítás: a csomag még le nem fordított sorait a böngésző saját (gépen futó) fordítója
   // egyben lefordítja, így játék közben már nem kell online fordítani. Asztali Chrome-ban működik; a kész
@@ -915,6 +918,13 @@ function bind() {
   $('btnVoicesReset').onclick = () => { store.set(voiceKey(), {}); voices = new VoiceAllocator({}, pack.characters); $('chars').dataset.sig = '-'; renderChars(); };
 }
 
+// [VÁLTOZÁS v9] telepíthető app: service worker + telepítés gomb. A Claude appon belüli nézetben nem fut.
+let installEvt = null;
+if (!inArtifact && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('btnInstall')?.classList.remove('hidden'); });
+window.addEventListener('appinstalled', () => { installEvt = null; $('btnInstall')?.classList.add('hidden'); if ($('installInfo')) $('installInfo').textContent = 'Telepítve: a Súgó ikonja ott van a kezdőképernyőn.'; });
+// a betöltött csomagot és hangcsomagot a böngésző ne törölhesse helyhiány esetén
+navigator.storage?.persist?.().catch(() => {});
 // ---------- belépés ----------
 window.__sugo = { log, cfg, get player() { return player; }, get engine() { return engine; }, get ocrSeen() { return ocrSeen; }, get running() { return running; }, grabRoi, getWorker, start, stop, ready: false };
 bind();
