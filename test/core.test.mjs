@@ -409,3 +409,20 @@ test('Pack: a ✱-os (kicsillagozott) sor csak káromkodó feliratra szól', () 
   assert.equal(p.find('What the fuck is this place, bro?').hu, 'Mi a fasz ez a hely, tesó?');
   assert.equal(p.find('What the shit is this place bro').hu, 'Mi a fasz ez a hely, tesó?');
 });
+
+// [VÁLTOZÁS v8] várt sor az azonosított jelenetben: zajos olvasat is elég, jeleneten kívül nem
+test('Pack.expect: azonosított jelenetben a következő sor zajos olvasatból is megvan', () => {
+  const p = new Pack({ format: 2, scenes: 1, lines: [
+    { en: 'We need to open a brand new bank account today.', hu: 'Új számla kell.', c: 0 },
+    { en: 'Well, you would need to speak with the manager about that.', hu: 'Az igazgatóval kell beszélnie.', c: 0 },
+    { en: 'He is sitting right there at the corner desk.', hu: 'Ott ül a sarokban.', c: 0 },
+    { en: 'Completely unrelated sentence from another part of town.', hu: 'Más.' },
+  ] });
+  assert.equal(p.expect('Wel, you wou1d need to speak wth the manger'), null); // még nincs horgony
+  p.locate('We need to open a brand new bank account today.');
+  const h = p.expect('Wel, you wou1d need to speak wth the manger abot');
+  assert.equal(h?.idx, 1);
+  assert.equal(p.anchor, 0); // nem mozdítja a horgonyt
+  assert.equal(p.expect('Okay then.'), null);
+  assert.equal(p.expect('Completely unrelated sentence from another part of town.'), null); // nem a jelenet része
+});

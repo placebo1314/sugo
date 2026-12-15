@@ -203,13 +203,16 @@ def is_bark(c):
 
 # ---------- fordítási tábla ----------
 hu, phr, hu_sw = {}, {}, {}
+fem = set()
 def swkey(s): return norm(s.replace('✱', ' xswx '))
 for f in tabs:
     for row in open(f, encoding='utf-8'):
         if '\t' not in row: continue
         en, h = row.rstrip('\n').split('\t', 1)
+        h, _, g = h.partition('\t')          # [VÁLTOZÁS v8] 3. oszlop: f = női beszélő
         alts = [x.strip() for x in h.split('|') if x.strip() and x.strip() != '-']
         if not alts: continue
+        if g.strip() == 'f' and len(key(en).split()) >= 3: fem.add(swkey(en))
         if '✱' in en: hu_sw[swkey(en)] = alts[0]          # káromkodásos változat külön
         elif key(en) not in hu or True: hu[key(en)] = alts[0]
         if len(alts) > 1: phr[key(en)] = alts
@@ -230,6 +233,7 @@ def emit(text, s, t, c_id, scene, conf):
     if conf: l['k'] = 1
     h = (hu_sw.get(swkey(text)) if '✱' in text else None) or hu.get(key(text)) or (hu_by_cl.get(c_id) if c_id is not None and c_id >= 0 else None)
     if h: l['hu'] = h
+    if swkey(text) in fem: l['g'] = 'f'
     lines.append(l); emitted.add(c_id)
 for p, c in enumerate(B):
     s, t, _ = src[bb][p]

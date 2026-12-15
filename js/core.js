@@ -209,7 +209,7 @@ export const stripSwears = s => (s || '').replace(SWEAR, ' ').replace(/✱/g, ' 
 
 // [VÁLTOZÁS v6] csak káromkodásból álló sorok: a játék kiírja, a YouTube-felirat kicsillagozza, így a
 // csomagban nincs megfelelőjük. Cifra magyar változatok, váltogatva.
-const SWEAR_HU = {
+export const SWEAR_HU = { // [VÁLTOZÁS v8] export: a hangcsomag-építő is felveszi
   'fuck': ['Bassza meg!', 'A kurva életbe!', 'Az isten bassza meg!', 'Bazmeg!'],
   'fucking hell': ['A kurva életbe!', 'Bassza meg az isten!', 'Kurva élet!'],
   'oh fuck': ['Ó, bassza meg!', 'Ó, a kurva életbe!', 'Jaj, bazmeg!'],
@@ -335,6 +335,24 @@ export class Pack {
   // ha ott nincs, az egész csomagban, szigorúan. Így a jelenet sorrendje segít, de nem kötelező:
   // bármelyik jelenet bármikor jöhet, az első biztos sora áthelyezi a horgonyt.
   // { hu, sp, en, score, idx, near } vagy null. peek: nem mozdítja a horgonyt.
+  // [VÁLTOZÁS v8] Várt sor: ha már azonosított jelenetben vagyunk, a következő n sor egyike jön a legnagyobb
+  // eséllyel. Ilyenkor zajos vagy még csonka olvasat is elég (min), nem kell megvárni, hogy megállapodjon.
+  // Nem mozdítja a horgonyt. Legalább 3 szó kell, hogy egy "Okay." ne ugrasson előre.
+  expect(en, n = 4, min = 0.62) {
+    if (this.anchor < 0 || norm(en).split(' ').length < 3) return null;
+    const a = this.lines[this.anchor], scene = a.c;
+    if (scene == null) return null;
+    let best = null;
+    for (let i = this.anchor + 1; i <= Math.min(this.sceneEnd.get(scene), this.anchor + n); i++) {
+      const l = this.lines[i];
+      if (l.c !== scene || (l.s ?? 0) !== (a.s ?? 0)) continue;
+      const sc = lineScore(en, l.en) - (i - this.anchor - 1) * 0.02;
+      if (sc >= min && (!best || sc > best.score)) best = { i, score: sc };
+    }
+    if (!best) return null;
+    const l = this.lines[best.i];
+    return { hu: l.hu, sp: l.sp || null, en: l.en, score: best.score, idx: best.i, near: true };
+  }
   locate(en, { peek = false, back = 2, ahead = 25, nearMin = 0.6 } = {}) {
     if (!norm(en)) return null;
     let best = null;
@@ -403,7 +421,10 @@ export class Pack {
     if (this.anchor < 0) return [];
     // [VÁLTOZÁS v6] jelenetben az egész hátralévő jelenetet adja (előtöltéshez), a jelenet végén megáll
     const sc = this.lines[this.anchor].c;
-    if (sc != null) return this.lines.slice(this.anchor + 1, Math.min(this.sceneEnd.get(sc), this.anchor + 60) + 1);
+    // if (sc != null) return this.lines.slice(this.anchor + 1, Math.min(this.sceneEnd.get(sc), this.anchor + 60) + 1);   // [VÁLTOZÁS v8]
+    // [VÁLTOZÁS v8] gördülő előtöltés: a jelenet következő k sora (a jelenet végén megáll); így az online
+    // fordító kerete nem megy el olyan sorokra, amik talán sosem kerülnek képernyőre
+    if (sc != null) return this.lines.slice(this.anchor + 1, Math.min(this.sceneEnd.get(sc), this.anchor + k) + 1);
     const src = this.lines[this.anchor].s ?? 0, out = [];
     for (let i = this.anchor + 1; i < this.lines.length && out.length < k; i++) {
       if ((this.lines[i].s ?? 0) !== src) break;
@@ -674,7 +695,7 @@ export class Player {
           this.rate = rateFor(lag ? lag + estDur(chunk, 1) : 0, this.cfg, this.rate);
           this.hooks.onRate?.(this.rate, lag);
           this._speaking = true;
-          await this.engine.speak(chunk, { pitch: u.pitch, rate: +(this.rate * (u.rate || 1)).toFixed(2), voiceURI: u.voiceURI }); // [VÁLTOZÁS v3] + voiceURI
+          await this.engine.speak(chunk, { pitch: u.pitch, rate: +(this.rate * (u.rate || 1)).toFixed(2), voiceURI: u.voiceURI, kind: u.kind }); // [VÁLTOZÁS v3] + voiceURI, [VÁLTOZÁS v8] + kind
           this._speaking = false;
           if (this._pausedMid) { // szünet vágta el: ezt a mondatot folytatáskor újra elmondjuk
             this._pausedMid = false;

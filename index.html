@@ -160,6 +160,14 @@ h1{font-size:1.15rem;margin:.1rem 0 .1rem;letter-spacing:.02em}
     <p class="note" id="packInfo"></p>
     <label><span>Szövegkönyv-csomag betöltése<small>JSON: { game, characters, lines: [{ en, hu, sp }] }</small></span><input type="file" id="pFile" accept=".json,application/json"></label>
     <button id="btnPackDemo">Vissza a demócsomagra</button>
+    <!-- [VÁLTOZÁS v8] a hiányzó sorok egyszeri, gépen futó előfordítása (asztali Chrome) -->
+    <label><span>Csak a játék első fele<small>A fő végigjátszás első felének hiányzó sorait fordítja; kikapcsolva az egész csomagot.</small></span><input type="checkbox" id="preHalf" checked></label>
+    <button id="btnPre">Hiányzó sorok előfordítása ezen a gépen</button>
+    <p class="note" id="preInfo">Asztali Chrome-ban: a böngésző saját fordítója egyben lefordítja, ami még hiányzik, így játék közben nem kell online fordítani. A kész csomag letöltődik.</p>
+    <!-- [VÁLTOZÁS v8] előre felvett, jó minőségű magyar hang a szövegkönyv soraihoz -->
+    <p class="note" id="clipInfo"></p>
+    <label><span>Hangcsomag betöltése<small>sugo-hang.bin: a lefordított sorok felvett magyar hangon (női és férfi). Ami nincs benne, azt a telefon hangja mondja.</small></span><input type="file" id="hFile" accept=".bin,application/octet-stream"></label>
+    <button id="btnClipOff">Hangcsomag eltávolítása</button>
     <p class="note" id="collInfo"></p>
     <button id="btnCollExport">Gyűjtött ismeretlen sorok letöltése</button>
     <button id="btnCollCopy">Gyűjtött sorok másolása</button>
