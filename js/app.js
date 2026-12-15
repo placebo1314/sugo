@@ -1,6 +1,6 @@
 // Súgó — böngészős demó. Kamera/videó/szimulátor → OCR → stabilizáló → szerep → fordítás → hang.
 import {
-  norm, cleanOcr, parseSpeaker, crowdParts, Stabilizer, Pack, VoiceAllocator, Player, estDur, swearLine, normName, // [VÁLTOZÁS v6] + swearLine, [VÁLTOZÁS v10] + normName
+  norm, cleanOcr, parseSpeaker, crowdParts, Stabilizer, Pack, VoiceAllocator, Player, estDur, swearLine, normName, splitUtterances, // [VÁLTOZÁS v6] + swearLine, [VÁLTOZÁS v10] + normName
 } from './core.js';
 
 const $ = id => document.getElementById(id);
@@ -328,6 +328,9 @@ async function translate(en, speaker) {
   }
   const k = norm(en);
   if (tcache[k]) return { hu: tcache[k], src: 'tár' };
+  // [VÁLTOZÁS v11] olvashatatlan szöveget nem fordítunk és nem mondunk ki: ha a szövegkönyv szókincse alapján
+  // a szavak többsége nem létező szó (rossz kiolvasás), inkább hallgatunk
+  if (!pack.plausible(en)) return null;
   const viaClaude = await claudeTranslate(en, speaker);
   if (viaClaude) { tcache[k] = viaClaude; store.set('sugo.tcache', tcache); return { hu: viaClaude, src: 'Claude' }; }
   let hu = await browserTranslate(en), src = 'böngésző';
@@ -374,7 +377,16 @@ async function handleLine(ev) {
 function feed(text, t) {
   for (const ev of stab.push(text, t)) {
     if (ev.type === 'clear') chain = chain.then(() => player?.screenCleared());
-    else chain = chain.then(() => handleLine(ev)).catch(e => console.error(e));
+    // else chain = chain.then(() => handleLine(ev)).catch(e => console.error(e));   // [VÁLTOZÁS v11]
+    else for (const part of String(ev.text || '').split('¶').map(x => x.trim()).filter(Boolean)) {
+      // [VÁLTOZÁS v11] egymás alatti beszélők: mindegyik külön megszólalás; ami pár másodperce már elhangzott
+      // (a sor még a képen van, csak új került alá), azt nem mondjuk újra
+      const key = norm(part), now = performance.now();
+      if (ev.text.includes('¶') || recentUtt.has(key)) { if (recentUtt.has(key) && now - recentUtt.get(key) < 9000) continue; }
+      recentUtt.set(key, now); if (recentUtt.size > 40) recentUtt.delete(recentUtt.keys().next().value);
+      const one = { ...ev, text: part, cont: ev.cont && !parseSpeaker(part).speaker };
+      chain = chain.then(() => handleLine(one)).catch(e => console.error(e));
+    }
   }
 }
 
@@ -404,11 +416,13 @@ async function getWorker() {
   return worker;
 }
 const grab = document.createElement('canvas');
-function grabRoi() {
-  const v = $('video');
-  if (!v.videoWidth) return null;
-  const r = cfg.roi;
-  const sx = r.x * v.videoWidth, sy = r.y * v.videoHeight, sw = r.w * v.videoWidth, sh = r.h * v.videoHeight;
+// [VÁLTOZÁS v11] a forrás átadható (állóképes teszthez); alapból az élő videó
+function grabRoi(src = null, roi = null) {
+  const v = src || $('video');
+  const vw = v.videoWidth || v.naturalWidth || v.width, vh = v.videoHeight || v.naturalHeight || v.height;
+  if (!vw) return null;
+  const r = roi || cfg.roi;
+  const sx = r.x * vw, sy = r.y * vh, sw = r.w * vw, sh = r.h * vh;
   const W = Math.min(1000, Math.max(480, Math.round(sw)));
   const H = Math.max(24, Math.round(W * sh / sw));
   grab.width = W; grab.height = H;
@@ -421,10 +435,42 @@ function grabRoi() {
     const hist = new Uint32Array(256);
     // A "fehérség" (a három színcsatorna minimuma) a kivágás legvilágosabb pontjaihoz mérve, puha átmenettel:
     // a fehér betű fekete lesz, a színes játékkép kifakul. A puha szél megőrzi a betűk formáját.
-    for (let i = 0; i < d.length; i += 4) { const m = Math.min(d[i], d[i + 1], d[i + 2]); d[i + 3] = m; hist[m]++; }
+    // for (let i = 0; i < d.length; i += 4) { const m = Math.min(d[i], d[i + 1], d[i + 2]); d[i + 3] = m; hist[m]++; }   // [VÁLTOZÁS v11]
+    // [VÁLTOZÁS v11] A beszélő neve színes is lehet (a játszott szereplőé kék): egy csatorna lemaradhat a másik
+    // kettőtől legfeljebb 110-zel, így a kék/sárga név megmarad, a telített színes játékkép továbbra is kifakul.
+    const wv = new Uint8Array(n);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+      const a = d[i], b = d[i + 1], c = d[i + 2];
+      const mn = Math.min(a, b, c), md = a + b + c - mn - Math.max(a, b, c);
+      wv[j] = Math.min(md, mn + 110);
+    }
+    // [VÁLTOZÁS v11] Világos háttér (fehér fal, ég, padló): a sáv nagy része világos, a fehér betű nem válik el.
+    // Ilyenkor csak a vékony világos vonalak maradnak (felső kalap: a kép mínusz a kinyitott képe), a betűket
+    // a sötét körvonaluk választja el a háttértől.
+    let hi0 = 255; { const h0 = new Uint32Array(256); for (let j = 0; j < n; j++) h0[wv[j]]++; let a0 = 0; for (; hi0 > 0; hi0--) { a0 += h0[hi0]; if (a0 >= n * 0.004) break; } }
+    let bright = 0; for (let j = 0; j < n; j++) if (wv[j] > hi0 * 0.6) bright++;
+    const tophat = bright > n * 0.14; lastTophat = tophat;
+    if (tophat) {
+      const k = Math.max(2, Math.round(W * 0.0045)), t1 = new Uint8Array(n), t2 = new Uint8Array(n);
+      const pass = (a, o, horiz, isMin) => { // csúszó minimum/maximum egy irányban
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+          let m = isMin ? 255 : 0;
+          for (let q = -k; q <= k; q++) {
+            const xx = horiz ? Math.min(W - 1, Math.max(0, x + q)) : x, yy = horiz ? y : Math.min(H - 1, Math.max(0, y + q));
+            const val = a[yy * W + xx]; if (isMin ? val < m : val > m) m = val;
+          }
+          o[y * W + x] = m;
+        }
+      };
+      pass(wv, t1, true, true); pass(t1, t2, false, true); pass(t2, t1, true, false); pass(t1, t2, false, false);
+      for (let j = 0; j < n; j++) wv[j] = Math.max(0, wv[j] - t2[j]);
+    }
+    for (let j = 0; j < n; j++) { d[j * 4 + 3] = wv[j]; hist[wv[j]]++; }
     let acc = 0, hi = 255;
-    for (; hi > 0; hi--) { acc += hist[hi]; if (acc >= n * 0.004) break; }
-    const lo = hi * 0.5, span = Math.max(1, hi * 0.85 - lo);
+    // for (; hi > 0; hi--) { acc += hist[hi]; if (acc >= n * 0.004) break; }
+    // const lo = hi * 0.5, span = Math.max(1, hi * 0.85 - lo);   // [VÁLTOZÁS v11] felső kalapnál más küszöbök
+    for (; hi > 0; hi--) { acc += hist[hi]; if (acc >= n * (tophat ? 0.01 : 0.004)) break; }
+    const lo = hi * (tophat ? 0.35 : 0.5), span = Math.max(1, hi * (tophat ? 0.8 : 0.85) - lo);
     for (let i = 0; i < d.length; i += 4) {
       const y = 255 - Math.max(0, Math.min(255, (d[i + 3] - lo) / span * 255));
       d[i] = d[i + 1] = d[i + 2] = y; d[i + 3] = 255;
@@ -456,7 +502,8 @@ async function ocrLoop() {
     if (c) {
       try {
         const { data } = await w.recognize(c);
-        const text = cleanOcr(pickWords(data));
+        // const text = cleanOcr(pickWords(data));   // [VÁLTOZÁS v11]
+        const text = splitUtterances(pickWords(data)).join(' ¶ ');
         const now = performance.now();
         $('mOcr').firstElementChild.textContent = Math.round(now - t0) + ' ms';
         ocrSeen = { text, conf: Math.round(data.confidence) };
@@ -470,20 +517,43 @@ async function ocrLoop() {
   }
 }
 let ocrSeen = null;
+let lastTophat = false; // [VÁLTOZÁS v11] az utolsó képkocka világos hátterű volt-e
+const recentUtt = new Map(); // [VÁLTOZÁS v11] nemrég elhangzott megszólalások
 const ocrTrace = []; // [VÁLTOZÁS v2]
 // Szavanként szűrünk: a háttérből tévesen "kiolvasott" szemét bizonyossága alacsony, a valódi feliraté magas.
 function pickWords(data) {
   const words = data.words;
   if (!words?.length) return data.confidence >= cfg.minConf ? data.text : '';
   const thr = cfg.minConf + 10;
-  const good = [];
+  const good = []; let prevX = null;
   for (const w of words) {
-    if (w.confidence >= thr && /[A-Za-z0-9]/.test(w.text)) good.push(w.text);
+    // [VÁLTOZÁS v11] új képernyősor (a szó balra ugrik vissza): sortörést teszünk elé, hogy az egymás alatti
+    // beszélők ("Local: …" / "Lucia: …") szétválaszthatók legyenek
+    const nl = prevX != null && w.bbox && w.bbox.x0 < prevX - 4 ? '\n' : '';
+    if (w.bbox) prevX = w.bbox.x0;
+    if (w.confidence >= thr && /[A-Za-z0-9]/.test(w.text)) good.push(nl + w.text);
     // a magányos "I" bizonyossága mindig alacsony (egy vonal); jó szavak között megtartjuk
     else if (/^[|Il]$/.test(w.text) && w.confidence >= 25 && good.length) good.push('I');
   }
+  // if (good.length < Math.min(2, words.length)) return '';   // [VÁLTOZÁS v11]
+  // [VÁLTOZÁS v11] Ha a sor nagy része biztos, a bizonytalanabb szavak is valódiak ("him and", "it's"): megtartjuk
+  // őket. Világos háttérnél (felső kalap) a bizonyosság eleve alacsony: ott akkor fogadjuk el a kiolvasást, ha
+  // van benne "Név:" kezdetű sor, és a betűk közé olvasott kötőjeleket szóköznek vesszük.
+  const alpha = words.filter(w => /[A-Za-z0-9]/.test(w.text));
+  const named = alpha.some(w => /^[A-Z][A-Za-z'.-]{1,20}:$/.test(w.text));
+  const relax = lastTophat ? (named ? 10 : null) : (alpha.length && good.length / alpha.length >= 0.6 ? 40 : null);
+  if (relax != null) {
+    good.length = 0; prevX = null;
+    for (const w of words) {
+      const nl = prevX != null && w.bbox && w.bbox.x0 < prevX - 4 ? '\n' : '';
+      if (w.bbox) prevX = w.bbox.x0;
+      if (w.confidence >= relax && /[A-Za-z0-9]/.test(w.text) && (w.text.length > 1 || /^[AaI]$/.test(w.text) || w.confidence >= thr)) good.push(nl + (lastTophat ? w.text.replace(/([A-Za-z])-(?=[A-Za-z]|$)/g, '$1 ').trim() : w.text));
+      else if (/^[|Il]$/.test(w.text) && w.confidence >= 25 && good.length) good.push(nl + 'I');
+      else if (nl && good.length) good.push('\n');
+    }
+  }
   if (good.length < Math.min(2, words.length)) return '';
-  return good.join(' ');
+  return good.join(' ').replace(/ \n ?/g, '\n');
 }
 
 // ---------- források ----------
@@ -931,7 +1001,13 @@ window.addEventListener('appinstalled', () => { installEvt = null; $('btnInstall
 // a betöltött csomagot és hangcsomagot a böngésző ne törölhesse helyhiány esetén
 navigator.storage?.persist?.().catch(() => {});
 // ---------- belépés ----------
-window.__sugo = { log, cfg, get player() { return player; }, get engine() { return engine; }, get ocrSeen() { return ocrSeen; }, get running() { return running; }, grabRoi, getWorker, start, stop, ready: false };
+// [VÁLTOZÁS v11] állókép kiolvasása ugyanazzal a szűrővel és felismerővel (teszthez, hangoláshoz)
+async function testImage(url, roi) {
+  const im = new Image(); im.src = url; await im.decode();
+  const c = grabRoi(im, roi); const w = await getWorker(); const { data } = await w.recognize(c);
+  return { utt: splitUtterances(pickWords(data)), raw: (data.text || '').trim(), conf: Math.round(data.confidence), words: (data.words || []).map(x => x.text + ':' + Math.round(x.confidence)).join(' ') };
+}
+window.__sugo = { testImage, log, cfg, get player() { return player; }, get engine() { return engine; }, get ocrSeen() { return ocrSeen; }, get running() { return running; }, grabRoi, getWorker, start, stop, ready: false };
 bind();
 // engine = hasSpeech ? new WebSpeech() : new MockSpeech();   // [VÁLTOZÁS v8]
 engine = new ClipSpeech(hasSpeech ? new WebSpeech() : new MockSpeech());

@@ -426,3 +426,13 @@ test('Pack.expect: azonosított jelenetben a következő sor zajos olvasatból i
   assert.equal(p.expect('Okay then.'), null);
   assert.equal(p.expect('Completely unrelated sentence from another part of town.'), null); // nem a jelenet része
 });
+
+// [VÁLTOZÁS v11] egymás alatti beszélők és kétsoros felirat
+test('splitUtterances: név szerint bont, a név nélküli sor folytatás', async () => {
+  const { splitUtterances } = await import('../js/core.js');
+  assert.deepEqual(splitUtterances("Local: C'mere.\nLucia: There you are!\nMattia: What the fuck?"),
+    ["Local: C'mere.", 'Lucia: There you are!', 'Mattia: What the fuck?']);
+  assert.deepEqual(splitUtterances("Lucia: I don't wanna call him and confuse him or upset him or\nanything."),
+    ["Lucia: I don't wanna call him and confuse him or upset him or anything."]);
+  assert.deepEqual(splitUtterances('Jason: Okay. Not till it\'s real.'), ["Jason: Okay. Not till it's real."]);
+});

@@ -75,6 +75,18 @@ export function normName(n) {
 }
 
 // "Lucia: szöveg" → { speaker: 'Lucia', text: 'szöveg' }
+// [VÁLTOZÁS v11] Több képernyősor -> megszólalások. Új megszólalás ott kezdődik, ahol a sor "Név: …" alakú;
+// a név nélküli sor az előző folytatása (hosszú felirat második sora).
+export function splitUtterances(raw) {
+  const out = [];
+  for (const ln of String(raw || '').split('\n')) {
+    const c = cleanOcr(ln);
+    if (!c) continue;
+    if (out.length && !parseSpeaker(c).speaker) out[out.length - 1] = cleanOcr(out[out.length - 1] + ' ' + c);
+    else out.push(c);
+  }
+  return out;
+}
 export function parseSpeaker(line) {
   const m = /^([A-ZÀ-Ž][A-Za-zÀ-ž0-9'.\- ]{0,24}?)\s?:\s+(\S.*)$/.exec(line || '');
   if (!m) return { speaker: null, text: line || '' };
@@ -337,6 +349,14 @@ export class Pack {
   // ha ott nincs, az egész csomagban, szigorúan. Így a jelenet sorrendje segít, de nem kötelező:
   // bármelyik jelenet bármikor jöhet, az első biztos sora áthelyezi a horgonyt.
   // { hu, sp, en, score, idx, near } vagy null. peek: nem mozdítja a horgonyt.
+  // [VÁLTOZÁS v11] Hihető-e, hogy ez valódi angol felirat? A szövegkönyv szókincsével ellenőrzünk: ha a hosszabb
+  // szavak többsége sosem fordul elő benne, az rossz kiolvasás. Kis csomagnál (kevés szó) nem szűrünk.
+  plausible(en) {
+    if (this.byToken.size < 3000) return true;
+    const ws = norm(en).split(' ').filter(w => w.length > 3);
+    if (ws.length < 2) return ws.length === 0 || this.byToken.has(ws[0]);
+    return ws.filter(w => this.byToken.has(w)).length / ws.length >= 0.5;
+  }
   // [VÁLTOZÁS v8] Várt sor: ha már azonosított jelenetben vagyunk, a következő n sor egyike jön a legnagyobb
   // eséllyel. Ilyenkor zajos vagy még csonka olvasat is elég (min), nem kell megvárni, hogy megállapodjon.
   // Nem mozdítja a horgonyt. Legalább 3 szó kell, hogy egy "Okay." ne ugrasson előre.
