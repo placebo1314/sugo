@@ -1,6 +1,6 @@
 // Súgó — böngészős demó. Kamera/videó/szimulátor → OCR → stabilizáló → szerep → fordítás → hang.
 import {
-  norm, cleanOcr, parseSpeaker, crowdParts, Stabilizer, Pack, VoiceAllocator, Player, estDur, swearLine, normName, splitUtterances, // [VÁLTOZÁS v6] + swearLine, [VÁLTOZÁS v10] + normName
+  norm, cleanOcr, parseSpeaker, crowdParts, Stabilizer, Pack, VoiceAllocator, Player, estDur, swearLine, normName, splitUtterances, RECIPES, assignVoice, splitSentences, // [VÁLTOZÁS v6] + swearLine, [VÁLTOZÁS v10] + normName
 } from './core.js';
 
 const $ = id => document.getElementById(id);
@@ -121,7 +121,7 @@ class MockSpeech {
 // egy fájlban. Ami megvan benne, azt lejátssza (a tempót a lejátszási sebesség adja, hangmagasság-torzulás
 // nélkül); ami nincs, azt a belső hang (a telefon beszédszintézise) mondja.
 class ClipSpeech {
-  constructor(inner) { this.inner = inner; this.index = null; this.blob = null; this.base = 0; this.audio = null; this._cur = null; this.hits = 0; this.misses = 0; }
+  constructor(inner) { this.dcache = new Map(); this.inner = inner; this.index = null; this.blob = null; this.base = 0; this.audio = null; this._cur = null; this.hits = 0; this.misses = 0; }
   get voices() { return this.inner.voices; }
   get voice() { return this.inner.voice; }
   get spoken() { return this.inner.spoken; }
@@ -136,19 +136,55 @@ class ClipSpeech {
   }
   unload() { this.index = null; this.blob = null; }
   unlock() { // mobilon a hanglejátszást felhasználói mozdulatból kell elindítani
+    try { this.actx ||= new (window.AudioContext || window.webkitAudioContext)(); this.actx.resume?.(); } catch { /* [VÁLTOZÁS v12] */ }
     if (!this.audio) { this.audio = new Audio(); this.audio.preservesPitch = true; }
     try { this.audio.muted = true; const p = this.audio.play(); p?.catch?.(() => {}); this.audio.pause(); this.audio.muted = false; } catch { /* nem baj */ }
   }
   static key(text, kind) { return (kind === 'no' ? 'f' : 'm') + '|' + text.trim(); }
+  // [VÁLTOZÁS v12] a recept szerinti hang előállítása a telefonon: a kész alaphang-felvétel átmintavételezve
+  // (hangmagasság), rádióeffekttel, ha kell. Az eredmény WAV, amit a sima lejátszó játszik (a tempó-igazítás így
+  // a hangmagasságot nem változtatja). A legutóbbi 40 előállított darab tárolva.
+  async derive(e, r) {
+    const k = e[0] + ':' + r.p + ':' + (r.fx || '');
+    if (this.dcache.has(k)) return this.dcache.get(k);
+    this.actx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const buf = await this.actx.decodeAudioData(await this.blob.slice(this.base + e[0], this.base + e[0] + e[1]).arrayBuffer());
+    const sr = buf.sampleRate, len = Math.ceil(buf.length / r.p);
+    const oc = new OfflineAudioContext(1, len, sr);
+    const src = oc.createBufferSource(); src.buffer = buf; src.playbackRate.value = r.p;
+    let node = src;
+    if (r.fx === 'radio') {
+      const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 400;
+      const lp = oc.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2800;
+      const sh = oc.createWaveShaper(), curve = new Float32Array(1024);
+      for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; curve[i] = Math.tanh(x * 3) / Math.tanh(3); }
+      sh.curve = curve; node.connect(hp); hp.connect(lp); lp.connect(sh); node = sh;
+    }
+    node.connect(oc.destination); src.start();
+    const out = await oc.startRendering(), d = out.getChannelData(0);
+    const wav = new DataView(new ArrayBuffer(44 + d.length * 2)), w = (o, t) => [...t].forEach((c, i) => wav.setUint8(o + i, c.charCodeAt(0)));
+    w(0, 'RIFF'); wav.setUint32(4, 36 + d.length * 2, true); w(8, 'WAVEfmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true);
+    wav.setUint16(22, 1, true); wav.setUint32(24, sr, true); wav.setUint32(28, sr * 2, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+    w(36, 'data'); wav.setUint32(40, d.length * 2, true);
+    for (let i = 0; i < d.length; i++) wav.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 32767, true);
+    const blob = new Blob([wav], { type: 'audio/wav' });
+    this.dcache.set(k, blob); if (this.dcache.size > 40) this.dcache.delete(this.dcache.keys().next().value);
+    return blob;
+  }
   speak(text, opts = {}) {
-    // const e = this.index?.get(ClipSpeech.key(text, opts.kind));   // [VÁLTOZÁS v10]
-    // [VÁLTOZÁS v10] előbb a szereplő saját hangreceptje (vid), ha ahhoz nincs felvétel, a nő/férfi alaphang
-    const e = (opts.vid && this.index?.get(opts.vid + '|' + text.trim())) || this.index?.get(ClipSpeech.key(text, opts.kind));
+    // const e = (opts.vid && this.index?.get(opts.vid + '|' + text.trim())) || this.index?.get(ClipSpeech.key(text, opts.kind));   // [VÁLTOZÁS v12]
+    // [VÁLTOZÁS v12] a recept alaphangjának felvétele; ha az nincs, a telefon hangja (másik alaphangra nem
+    // váltunk, mert akkor a szereplő hangja sorról sorra változna)
+    const r = RECIPES[opts.vid] || RECIPES[opts.kind === 'no' ? 'f' : 'm'];
+    const e = this.index?.get(r.b + '|' + text.trim()) || (r.b === 'b' && this.index && !this.meta?.voices?.b ? this.index.get('f|' + text.trim()) : null);
     if (!e) { if (this.index) this.misses++; return this.inner.speak(text, opts); }
     this.hits++;
-    return new Promise(res => {
+    return new Promise(async res => {
       const a = this.audio || (this.audio = new Audio());
-      const url = URL.createObjectURL(this.blob.slice(this.base + e[0], this.base + e[0] + e[1], 'audio/ogg'));
+      // const url = URL.createObjectURL(this.blob.slice(this.base + e[0], this.base + e[0] + e[1], 'audio/ogg'));   // [VÁLTOZÁS v12]
+      let src = this.blob.slice(this.base + e[0], this.base + e[0] + e[1], 'audio/ogg');
+      if (r.p !== 1 || r.fx) { try { src = await this.derive(e, r); } catch (err) { console.error(err); } }
+      const url = URL.createObjectURL(src);
       let done = false;
       const fin = () => { if (done) return; done = true; clearTimeout(guard); a.onended = a.onerror = null; URL.revokeObjectURL(url); this._cur = null; res(); };
       const guard = setTimeout(fin, 30000);
@@ -291,6 +327,13 @@ async function prefetchAhead() {
   if (prefetching) return;
   prefetching = true;
   try {
+    // [VÁLTOZÁS v12] a következő pár sor hangja előre elkészül (csak ismert beszélőnél és felvett szövegnél), hogy
+    // a gyengébb telefonon se kelljen megszólaláskor várni rá
+    if (engine?.derive && engine.loaded) for (const l of pack.upcoming(4)) {
+      const vid = l.hu && l.sp ? pack.cast[normName(l.sp)] || castSaved[normName(l.sp)] : null, r = vid && RECIPES[vid];
+      if (!r || (r.p === 1 && !r.fx)) continue;
+      for (const c of splitSentences(l.hu)) { const e = engine.index.get(r.b + '|' + c.trim()); if (e) await engine.derive(e, r).catch(() => {}); }
+    }
     for (const l of pack.upcoming(cfg.ahead ?? 8)) if (!l.hu && !tcache[norm(l.en)]) await mtCached(l.en);
   } finally { prefetching = false; }
 }
@@ -367,8 +410,13 @@ async function handleLine(ev) {
   u.kind = (v.kind === 'no' || v.kind === 'ferfi') ? v.kind : tr.g === 'f' ? 'no' : (ev.cont && lastKind) ? lastKind : 'ferfi';
   lastKind = u.kind;
   // [VÁLTOZÁS v10] hangrecept: a képernyőről kiolvasott név szerint, ha az nincs a szereposztásban, a szövegkönyv beszélője szerint
-  u.vid = pack.cast[normName(speaker || '')] || pack.cast[normName(tr.sp || '')] || null;
-  if (u.vid === 'f') u.kind = 'no'; else if (u.vid === 'm') u.kind = 'ferfi';
+  // u.vid = pack.cast[normName(speaker || '')] || pack.cast[normName(tr.sp || '')] || null;   // [VÁLTOZÁS v12]
+  // [VÁLTOZÁS v12] akinek nincs hangja a szereposztásban, az első megszólalásakor kap egyet, és megtartja
+  const who = speaker || tr.sp || (ev.cont ? lastWho : null);
+  u.vid = who ? assignVoice(who, { cast: pack.cast, saved: castSaved, kind: u.kind }) : null;
+  if (who && !pack.cast[normName(who)]) store.set('sugo.cast', castSaved);
+  lastWho = who;
+  if (u.vid) u.kind = RECIPES[u.vid]?.b === 'm' ? 'ferfi' : 'no';
   log.push(u);
   if (log.length > 200) log.shift();
   player.add(u);
@@ -517,6 +565,8 @@ async function ocrLoop() {
   }
 }
 let ocrSeen = null;
+let lastWho = null; // [VÁLTOZÁS v12]
+const castSaved = store.get('sugo.cast', {}); // [VÁLTOZÁS v12] a menet közben kiosztott hangok
 let lastTophat = false; // [VÁLTOZÁS v11] az utolsó képkocka világos hátterű volt-e
 const recentUtt = new Map(); // [VÁLTOZÁS v11] nemrég elhangzott megszólalások
 const ocrTrace = []; // [VÁLTOZÁS v2]

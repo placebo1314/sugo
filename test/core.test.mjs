@@ -436,3 +436,17 @@ test('splitUtterances: név szerint bont, a név nélküli sor folytatás', asyn
     ["Lucia: I don't wanna call him and confuse him or upset him or anything."]);
   assert.deepEqual(splitUtterances('Jason: Okay. Not till it\'s real.'), ["Jason: Okay. Not till it's real."]);
 });
+
+// [VÁLTOZÁS v12] hangkiosztás: szereposztás előbb, a kiosztott hang megmarad, a ritkábban használt recept jön
+test('assignVoice: szereposztás, tartós kiosztás, Jason/Lucia hangja foglalt', async () => {
+  const { assignVoice, RECIPES } = await import('../js/core.js');
+  const cast = { jason: 'm', lucia: 'f', cal: 'r3', brian: 'r2', stefanie: 'r7' }, saved = {};
+  assert.equal(assignVoice('Cal', { cast, saved }), 'r3');
+  const a = assignVoice('Mattia', { cast, saved, kind: 'ferfi' });
+  assert.ok(!['m', 'r2', 'r3'].includes(a));       // a még nem használt férfihangok közül
+  assert.equal(assignVoice('MATTIA', { cast, saved, kind: 'no' }), a); // megmarad, akkor is, ha később másnak tűnik
+  const k = assignVoice('Kat', { cast, saved, kind: 'no' });
+  assert.ok(k !== 'f' && RECIPES[k].b !== 'm');
+  const names = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8'].map(n => assignVoice(n, { cast, saved }));
+  assert.ok(!names.includes('m'));
+});

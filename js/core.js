@@ -492,6 +492,33 @@ export function guessKind(name) {
   return 'ferfi';
 }
 
+// [VÁLTOZÁS v12] Hangreceptek: alaphang (m = Imre, f = Anna, b = Berta) + hangmagasság-szorzó + effekt.
+// A telefon a kész alaphang-felvételből állítja elő (átmintavételezés: a mélyebb hang kicsit lassabb is, mint egy
+// nagyobb termetű embernél), így egy szereplő minden sora ugyanúgy szól.
+export const RECIPES = {
+  m: { b: 'm', p: 1 }, f: { b: 'f', p: 1 },
+  r2: { b: 'm', p: 0.87 }, r3: { b: 'm', p: 1.13 }, r4: { b: 'm', p: 0.94 }, r6: { b: 'f', p: 1.09 },
+  r7: { b: 'b', p: 1 }, r8: { b: 'b', p: 0.9 }, r9: { b: 'm', p: 1, fx: 'radio' }, r10: { b: 'b', p: 1, fx: 'radio' },
+  // csak a telefonon előállított további hangok a mellékszereplőknek
+  r11: { b: 'm', p: 1.06 }, r12: { b: 'm', p: 0.8 }, r13: { b: 'f', p: 1.17 }, r14: { b: 'b', p: 1.1 }, r15: { b: 'm', p: 1.21 }, r16: { b: 'f', p: 0.92 },
+};
+const EXTRA_POOL = { ferfi: ['r4', 'r3', 'r2', 'r11', 'r12', 'r15'], no: ['r6', 'r7', 'r8', 'r13', 'r14', 'r16'] };
+// Hangot ad egy szereplőnek. Sorrend: szereposztás (csomag) → korábbi kiosztás (megmarad, nem vált hangot) →
+// új kiosztás a mellékszereplő-készletből: a legkevesebbszer használt recept, hogy a gyakori szereplők hangja
+// minél ritkábban ismétlődjön. Jason (m) és Lucia (f) hangját más nem kapja meg.
+export function assignVoice(name, { cast = {}, saved = {}, kind = 'ferfi' } = {}) {
+  const key = normName(name || '');
+  if (!key) return null;
+  if (cast[key]) return cast[key];
+  if (saved[key]) return saved[key];
+  const pool = EXTRA_POOL[kind === 'no' ? 'no' : 'ferfi'];
+  const used = {};
+  for (const r of [...Object.values(cast), ...Object.values(saved)]) used[r] = (used[r] || 0) + 1;
+  let best = pool[0];
+  for (const r of pool) if ((used[r] || 0) < (used[best] || 0)) best = r;
+  saved[key] = best;
+  return best;
+}
 export class VoiceAllocator {
   // saved: { key: {name, kind, pitch, rate, lines, locked} }
   constructor(saved = {}, packChars = {}) {

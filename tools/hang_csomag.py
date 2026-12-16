@@ -7,7 +7,7 @@ import sys, os, json, hashlib, struct
 lista, d, out = sys.argv[1:4]
 items = json.load(open(lista, encoding='utf-8'))
 clips, blobs, off, miss = {}, [], 0, 0
-for tag in 'mf':
+for tag in 'mfb':  # [v12] + b = Berta
     for text in items:
         f = os.path.join(d, tag + hashlib.sha1(text.encode()).hexdigest() + '.ogg')
         if not os.path.exists(f): miss += 1; continue
@@ -20,7 +20,7 @@ if len(sys.argv) > 4:
         if not os.path.exists(f): miss += 1; continue
         b = open(f, 'rb').read()
         clips[r + '|' + text] = [off, len(b)]; blobs.append(b); off += len(b)
-head = json.dumps({'v': 1, 'voices': {'m': 'Imre', 'f': 'Anna'}, 'clips': clips}, ensure_ascii=False, separators=(',', ':')).encode()
+head = json.dumps({'v': 1, 'voices': {'m': 'Imre', 'f': 'Anna', 'b': 'Berta'}, 'clips': clips}, ensure_ascii=False, separators=(',', ':')).encode()
 with open(out, 'wb') as o:
     o.write(b'SGH1' + struct.pack('>I', len(head)) + head)
     for b in blobs: o.write(b)
